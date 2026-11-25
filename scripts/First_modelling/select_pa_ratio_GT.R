@@ -20,7 +20,7 @@ PROJ_ROOT <- '/home/sagesteppe/Documents/Ecoloradense'
 out_dir   <- file.path(PROJ_ROOT, 'results_summary')
 
 ## --- parameters (match select_pa_ratio.R) -----------------------------------------------
-max_ratio <- 30
+max_ratio <- 50
 rel_tol   <- 0.05                       # smallest ratio within 5% of the best mean composite
 CALIB     <- 'calibrated'               # 'raw' (comparable to holdout) or 'calibrated'
 weights   <- c(nAP = 1, roc = 1, slope = 1, intercept = 1)

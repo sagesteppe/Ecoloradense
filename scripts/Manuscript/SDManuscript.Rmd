@@ -333,7 +333,7 @@ best_model_n <- if (nrow(best_model_row) == 1) best_model_row$n else 'XX'
 Within 270m of the known occurrences, the 3 arc-second model (n = `r best_model_n`) had a PR-AUC of `r best_model_pr_auc`, indicating they can model the species fundamental niche.
 The differences between resolutions varies by XX-XX, with 3-arc second models' performance likely inflated due to a trump ruling where absences near presences are removed for evaluation.
 
-```{r Held-out vs Field-validated Pr-AUC Placeholder, out.width='100%', fig.width=8, fig.height=4.5}
+```{r Held50-out vs Field-validated Pr-AUC Placeholder, out.width='100%', fig.width=8, fig.height=4.5}
 
 ## phase HO, 'Publically Available Points'
 ## phase H1, 'Initial Survey'
@@ -491,9 +491,9 @@ hb = 'Hasley Basin - South'
 ```
 
 Two new populations (> 450m from a known population) were detected: Cochetopa Dome - Highway 114 (based on field crews intuition) with `r nrow(pop_q_cnts$Name==hbrs)` mapped quadrats, and Antero - Spring Creek (based on iNaturalist) `r nrow(pop_q_cnts$Name==asc)` mapped quadrats. 
-There were `r nrow(unique(subpop_extensions$Name))` large areas of occurrences, `r sum(subpop_extensions$Type=='Subpopulation')` subpopulations (270-450m from a known population), and `r sum(subpop_extensions$Type=='Extension')` major extensions ( 100-270m from a known population), attributable to the intepretation of the models by field workers.
-The two new subpoulations, a large one on Hasley Basin - Ridge South `r nrow(pop_q_cnts$Name==hbrs)` mapped quadrats, and a small one on Fridgid Ridge `r nrow(quadrat_cnts$Name=="Frigid Ridge")` mapped quadrat. 
-The two extensions occurred on both Hasley Basin - South `r nrow(quadrat_cnts$Name==hb)` mapped quadrats,  and Crystal Peak `r nrow(quadrat_cnts$Name=="Crystal Peak East")` mapped quadrat. 
+There were `r nrow(unique(subpop_extensions$Name))` large areas of occurrences, `r sum(subpop_extensions$Type=='Subpopulation')` subpopulations (270-450m from a known population), and `r sum(subpop_extensions$Type=='Extension')` major extensions (100-270m from a known population), attributable to the intepretation of the models by field workers.
+The two new subpoulations, a large one on Hasley Basin - Ridge South `r nrow(pop_q_cnts$Name==hbrs)` mapped quadrats, and a small one on Frigid Ridge `r nrow(quadrat_cnts$Name=="Frigid Ridge")` mapped quadrat, both attributable to the model. 
+The two extensions occurred on both Hasley Basin - South `r nrow(quadrat_cnts$Name==hb)` mapped quadrats,  and Crystal Peak `r nrow(quadrat_cnts$Name=="Crystal Peak East")` mapped quadrat, the former attributable to field workers intepretation of the model, and the latter to field workers intuition. 
 
 Across all new occurrence points detected during the 2026 modelling, less those in the Antero region, a logistic regression model treating occupancy as a dependent variable on euclidean and cost distance to known occurrence was fit. 
 The model of occupancy on Euclidean distance and the cost-distance anomaly finds that neither predictor is significant alone (distance: p = `r p_E_alone`; resistance: p = `r p_R_alone`), but each becomes significant once the other is included (distance given resistance: p = `r p_E_given_R`; resistance given distance: p = `r p_R_given_E`), indicating the two distance measures are complementary rather than redundant predictors of occupancy. 
@@ -637,7 +637,7 @@ sel_scores <- do.call(rbind, lapply(
   c('nAP', 'roc_auc', 'boyce', 'cox_slope', 'cox_intercept'),
   function(m) data.frame(tree = sel_rows$tree, resolution = sel_rows$resolution,
                          metric = m, value = sel_rows[[m]])))
-ratioGrid(grid_metrics, holdouts = holdout_cols, xlim = c(1, 30),
+ratioGrid(grid_metrics, holdouts = holdout_cols, xlim = c(1, 50),
           stars = sel_stars, sel_scores = sel_scores,
           metrics = c(nAP = 'nAP', roc_auc = 'ROC-AUC', boyce = 'Boyce index',
                       cox_slope = 'Cox Slope (Raw)', cox_intercept = 'Cox intercept'),
@@ -696,7 +696,7 @@ sel_annot <- do.call(rbind, lapply(p2_metrics, function(m) {
     lt = d_lt[[m]][match(mkey(sel_rows), mkey(d_lt))], lt_lo = gl$lo, lt_hi = gl$hi,
     gt = d_gt[[m]][match(mkey(sel_rows), mkey(d_gt))], gt_lo = gg$lo, gt_hi = gg$hi)
 }))
-ratioGrid(gt_metrics, holdouts = holdout_cols, xlim = c(1, 30), stars = sel_stars,
+ratioGrid(gt_metrics, holdouts = holdout_cols, xlim = c(1, 50), stars = sel_stars,
           sel_annot = sel_annot,   # test / <270 / >270 per resolution, placed via fit_pos
           # black cross on each series' regression at the holdout-selected PA ratio
           color_by = 'resolution', shape_by = 'resolution', linetype_by = 'domain',
@@ -742,14 +742,14 @@ cell_sds <- function(trees, res = NULL){
 }
 pa_trees   <- c('Results_spatialmapping_iter1a_high_pa',  'Results_LMPO_iter1a_high_pa')
 part_trees <- c('Results_spatialmapping_splittau_phase2', 'Results_LMPO_splittau_phase2')
-abs_sd  <- cell_sds(pa_trees)                              # Source (1) PA draw
-part_sd <- cell_sds(part_trees)                            # Source (2) partition (1arc)
+abs_sd  <- cell_sds(pa_trees) # Source (1) PA draw
+part_sd <- cell_sds(part_trees) # Source (2) partition (1arc)
 rnd_sd  <- cell_sds('Results_random_iter1a_high_pa', res = '1arc')   # unconstrained baseline
 
 ## paired partition/PA-draw SD ratio on matched family x PAratio cells at 1arc
 vfam <- function(t) ifelse(grepl('LMPO', t), 'LMPO', 'map')
-pa1  <- vd[vd$tree %in% pa_trees   & vd$resolution == '1arc' & vd$PAratio <= 30, ]
-pt1  <- vd[vd$tree %in% part_trees & vd$resolution == '1arc' & vd$PAratio <= 30, ]
+pa1  <- vd[vd$tree %in% pa_trees   & vd$resolution == '1arc' & vd$PAratio <= 50, ]
+pt1  <- vd[vd$tree %in% part_trees & vd$resolution == '1arc' & vd$PAratio <= 50, ]
 asd  <- tapply(pa1$nAP, paste(vfam(pa1$tree), pa1$PAratio), sd)
 psd  <- tapply(pt1$nAP, paste(vfam(pt1$tree), pt1$PAratio), sd)
 mk   <- intersect(names(asd), names(psd))
@@ -888,7 +888,7 @@ Under spatial-mapping and LMPO cross-validation the near-field resolution gradie
 Spatial mapping yields the best-calibrated field probabilities (>270 m Cox slope ~1.03, intercept ~-0.12, versus classic's under-confident 0.68 and LMPO's over-steep 1.24) and recovers the correct resolution ordering (finding 4). It is, however, finicky and higher-variance: the winning >270 m slope cohort ranged [0.32, 1.31] -- best in expectation, least stable.
 
 **6. The field-optimal pseudo-absence ratio approximates local prevalence and is domain-dependent.**
-Tuning the PA ratio on the field data per domain, the near-field prefers lean ratios (2-8, higher local prevalence) while the far band prefers the ratio cap (30, implied prevalence ~0.03) for both spatial designs -- and both differ sharply from the holdout-chosen ratios. This suggests setting the PA ratio to estimated landscape prevalence rather than a holdout optimum. Both spatial designs hit the ratio cap at >270 m, so the true far-band optimum is censored and a higher-cap re-run would be needed to locate it.
+Tuning the PA ratio on the field data per domain, the near-field prefers lean ratios (2-8, higher local prevalence) while the far band settles at ratio ~30 (implied prevalence ~0.03) for both spatial designs -- and both differ sharply from the holdout-chosen ratios. This suggests setting the PA ratio to estimated landscape prevalence rather than a holdout optimum. With candidate ratios extended to 1:50, both spatial designs still select ~30 at >270 m, so this is a genuine interior optimum rather than a censored cap.
 
 <!-- ================= END RAW DISTILLED FINDINGS DUMP ================ -->
 

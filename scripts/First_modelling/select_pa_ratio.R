@@ -7,7 +7,7 @@
 ##     manuscript PA-ratio grid uses) instead of re-predicting from the stored models, so no
 ##     sf/terra/ranger and no field-absence bookkeeping.
 ##   * three CV designs: Classic split, Spatial mapping, LMPO (Spatial kNN dropped).
-##   * candidate ratios capped at 1:30.
+##   * candidate ratios capped at 1:50.
 ##   * evaluation metrics: nAP, ROC-AUC, Cox slope, Cox intercept, WEIGHTED EQUALLY in a
 ##     composite. The Cox metrics are scored TWO-SIDED - distance to the target (slope -> 1,
 ##     intercept -> 0) regardless of side. A holistic composite is used because the gap
@@ -22,7 +22,7 @@
 ##                 min-max scaled to [0, 1] ACROSS the candidate ratios within a
 ##                 (design, resolution) group, so one metric's wider spread can't dominate
 ##   composite   - the equal-weight mean of the four normalized distances (lower is better)
-##   5% rule     - the SMALLEST ratio whose mean composite is within rel_tol (5%) of the
+##   2.5% rule   - the SMALLEST ratio whose mean composite is within rel_tol (2.5%) of the
 ##                 best (lowest) mean composite, i.e. composite_mean <= best * (1 + rel_tol)
 ##   model       - the replicate at that ratio whose composite is closest to the median
 ##
@@ -32,7 +32,7 @@ suppressPackageStartupMessages(library(tidyverse))
 source('functions.R')  # sets PROJ_ROOT
 
 ## --- parameters -------------------------------------------------------------------------
-max_ratio          <- 30      # candidate ratios: PAratio <= max_ratio
+max_ratio          <- 50      # candidate ratios: PAratio <= max_ratio
 nAP_target         <- 1
 roc_target         <- 1
 cox_slope_target   <- 1
@@ -40,7 +40,7 @@ cox_intercept_target <- 0
 weights            <- c(nAP = 1, roc = 1, slope = 1, intercept = 1)  # equal; edit to reweight
 fixed_prevalence   <- NA      # NA -> nAP uses the ratio-implied prevalence 1/(1+ratio);
                               # set 0.05 to score nAP at a fixed landscape prevalence instead
-rel_tol            <- 0.025    # selection tolerance: smallest ratio within 5% of the best
+rel_tol            <- 0.025    # selection tolerance: smallest ratio within 2.5% of the best
                               # (lowest) mean composite is chosen
 
 design_cols <- c(
@@ -118,9 +118,9 @@ per_ratio <- reps |>
             cox_int_med    = median(cox_intercept, na.rm = TRUE),
             .groups = 'drop')
 
-## --- 3. selection: 5% rule on the composite ---------------------------------------------
+## --- 3. selection: 2.5% rule on the composite -------------------------------------------
 ## best = lowest mean composite; the window is best * (1 + rel_tol), and the SMALLEST ratio
-## inside it is chosen (favour a leaner PA ratio when the composite is within 5% of optimal).
+## inside it is chosen (favour a leaner PA ratio when the composite is within 2.5% of optimal).
 select_ratio <- function(d){
   best <- d[which.min(d$composite_mean), ]
   within_tol <- filter(d, composite_mean <= best$composite_mean * (1 + rel_tol))
@@ -149,7 +149,7 @@ write.csv(selection,    file.path(out_dir, 'pa-ratio-selection.csv'),        row
 write.csv(median_model, file.path(out_dir, 'pa-ratio-median-models.csv'),    row.names = FALSE)
 
 options(width = 200)
-message('\n=== chosen PA ratio (5% rule on the equal-weight composite of 4 metrics) ===')
+message('\n=== chosen PA ratio (2.5% rule on the equal-weight composite of 4 metrics) ===')
 selection |>
   left_join(select(per_ratio, design, resolution, ratio, nAP_mean, roc_mean,
                    cox_slope_med, cox_int_med), by = c('design', 'resolution', 'chosen_ratio' = 'ratio')) |>
