@@ -99,3 +99,5 @@ results_highPA*/
 
 # pre-Platt-calibration baseline snapshot (local delta comparison only, not for manuscript)
 results_summary/precalib_baseline_2026-10-24/
+
+CDA4Dummies/

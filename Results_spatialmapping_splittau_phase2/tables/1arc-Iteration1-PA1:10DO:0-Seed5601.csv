@@ -1,0 +1,7 @@
+"metric","estimator","estimate","std_error","resolution","iteration"
+"pr_auc","binary",0.803824318114018,NA,"1arc",1
+"roc_auc","binary",0.967487075554334,NA,"1arc",1
+"brier_class","binary",0.0378173601542631,NA,"1arc",1
+"boyce","continuous",0.848,NA,"1arc",1
+"cox_intercept","glm",0.104007986487927,0.177225749205423,"1arc",1
+"cox_slope","glm",0.919296733626817,0.108992873027541,"1arc",1
