@@ -35,17 +35,22 @@
 #' validate on the data machine.
 #' @return The trainDI object, invisibly.
 aoaSurfaces <- function(model, rast_dat, fname, results_root, LPD = TRUE, overwrite = TRUE,
-                        reference = c('train', 'presence')){
+                        reference = c('train', 'presence', 'test'), cores = 1,
+                        p2proc = NULL, resolution = NULL){
   reference <- match.arg(reference)
-  tag <- if(reference == 'presence') '-presence' else ''
+  tag <- switch(reference, train = '', presence = '-presence', test = '-test')
+  if(reference == 'test' && (is.null(p2proc) || is.null(resolution)))
+    stop('aoaSurfaces: reference="test" needs p2proc and resolution.')
 
   tdi_path <- file.path(results_root, 'modelsTune', paste0(fname, '-trainDI', tag, '.rds'))
   if(file.exists(tdi_path) && !overwrite){
     tdi <- readRDS(tdi_path)
   } else {
     message('Computing trainDI (', reference, ', once) for ', fname)
-    tdi <- if(reference == 'presence') presenceTrainDI(model, LPD = LPD)
-           else CAST::trainDI(model, LPD = LPD, verbose = FALSE)
+    tdi <- switch(reference,
+                  presence = presenceTrainDI(model, LPD = LPD),
+                  test     = testRefTrainDI(model, fname, results_root, p2proc, resolution, LPD = LPD),
+                  CAST::trainDI(model, LPD = LPD, verbose = FALSE))
     saveRDS(tdi, tdi_path)
   }
 
@@ -66,7 +71,7 @@ aoaSurfaces <- function(model, rast_dat, fname, results_root, LPD = TRUE, overwr
   message('Writing Area of Applicability surfaces (', reference, ': ', paste(layers, collapse = ', '), ') to raster')
   surf <- terra::predict(
     rast_dat, model = model, fun = AOAfun, tdi = tdi, LPD = LPD, layers = layers,
-    cores = 1, cpkgs = 'CAST', na.rm = TRUE,
+    cores = cores, cpkgs = 'CAST', na.rm = TRUE,
     filename = surf_path,
     wopt = list(names = layers), overwrite = overwrite)
   # the single-layer binary AOA raster downstream scripts read (threshold masks, patches,
@@ -75,6 +80,86 @@ aoaSurfaces <- function(model, rast_dat, fname, results_root, LPD = TRUE, overwr
                      names = 'AOA', overwrite = overwrite)
 
   invisible(tdi)
+}
+
+
+#' Test-reference trainDI for a fitted model
+#'
+#' @description Reference cloud for \code{CAST::aoa()} built from HELD-OUT test rows: all
+#' test presences + any test rows that were originally field absences (coordinate match
+#' against the resolution's presence gpkg; pseudo-absences from the background pool are
+#' dropped). Intended for extrapolation labels relative to the data the model was actually
+#' scored on. Writes/reads the same \code{testingData} override pattern as
+#' \code{presenceTrainDI()}.
+#' @param model The caret \code{train} object (results_root/modelsTune/{fname}.rds).
+#' @param fname Model file stem; used to find \code{<results_root>/test_data/<fname>.csv}.
+#' @param results_root Directory with the model's \code{test_data/} subfolder.
+#' @param p2proc Path to \code{data/spatial/processed} (presence gpkgs live one level up at
+#' \code{data/Data4modelling}; resolved relative to that).
+#' @param resolution One of "3arc", "1arc", "1-3arc"; picks the presence gpkg.
+#' @param LPD Logical, also compute local point density. Default FALSE.
+#' @return A \code{CAST::trainDI} object referenced on the test presences + test field
+#' absences. If the test CSV has no field-absence coordinate match, falls back to test
+#' presences only (and warns).
+testRefTrainDI <- function(model, fname, results_root, p2proc, resolution, LPD = FALSE){
+  test_csv <- file.path(results_root, 'test_data', paste0(fname, '.csv'))
+  if(!file.exists(test_csv)) stop('testRefTrainDI: missing ', test_csv)
+  td_test <- utils::read.csv(test_csv, row.names = 1)
+
+  # Resolution -> presence-file name used by highPA_grid.R
+  pres_file <- switch(resolution, '3arc' = '90m', '1arc' = '30m', '1-3arc' = '3m',
+                      stop('testRefTrainDI: unknown resolution ', resolution))
+  # p2proc is data/spatial/processed; Data4modelling is a sibling under data/
+  pres_path <- file.path(dirname(dirname(p2proc)), 'Data4modelling',
+                          paste0(pres_file, '-presence-iter1.gpkg'))
+  if(!file.exists(pres_path)) stop('testRefTrainDI: missing ', pres_path)
+
+  pres_sf  <- sf::st_read(pres_path, quiet = TRUE)
+  stopifnot(sf::st_crs(pres_sf)$epsg == 32613)
+  field_abs <- pres_sf[pres_sf$Presenc %in% 0, ]
+  fa_xy     <- sf::st_coordinates(field_abs)
+
+  # Match test absences to field-absence coordinates. Test rows carry pixel-center coords
+  # (post terra::extract), so an exact match misses by sub-cell offsets; use a per-
+  # resolution nearest-neighbour tolerance (~1 pixel) to recover field absences reliably.
+  cell_tol <- switch(resolution, '3arc' = 95, '1arc' = 35, '1-3arc' = 15, 100)
+  is_pres <- as.character(td_test$Occurrence) == '1'
+  hit_abs <- rep(FALSE, sum(!is_pres))
+  if(sum(!is_pres) > 0 && nrow(fa_xy) > 0){
+    tx <- td_test$Longitude[!is_pres]; ty <- td_test$Latitude[!is_pres]
+    for(k in seq_along(tx)){
+      d <- sqrt((tx[k] - fa_xy[, 1])^2 + (ty[k] - fa_xy[, 2])^2)
+      if(min(d) < cell_tol) hit_abs[k] <- TRUE
+    }
+  }
+  keep <- is_pres
+  keep[!is_pres] <- hit_abs
+  td_ref <- td_test[keep, , drop = FALSE]
+  if(!any(hit_abs)){
+    warning('testRefTrainDI: no test-row field-absence coordinate match for ', fname,
+            '; building reference from test presences only.', immediate. = TRUE)
+  }
+
+  # Align reference columns to the model's trainingData schema (so CAST sees the exact
+  # post-Boruta predictor set used during fitting), emulating presenceTrainDI's pattern.
+  td_tr <- model$trainingData
+  predictors <- setdiff(names(td_tr), c('.outcome', 'Occurrence', '.weights'))
+  missing_cols <- setdiff(predictors, names(td_ref))
+  if(length(missing_cols))
+    stop('testRefTrainDI: test CSV missing predictors required by the model: ',
+         paste(missing_cols, collapse = ', '))
+  td_ref2 <- td_ref[, predictors, drop = FALSE]
+  td_ref2$.outcome <- factor(ifelse(td_ref$Occurrence == 1, '1', '0'), levels = c('0', '1'))
+  if('.weights' %in% names(td_tr)) td_ref2$.weights <- 1
+  model$trainingData <- td_ref2
+  if(!is.null(model$control)){ model$control$index <- NULL; model$control$indexOut <- NULL }
+
+  keep_pred <- vapply(predictors, function(v){
+    x <- td_ref2[[v]]
+    if(is.numeric(x)) !is.na(stats::sd(x, na.rm = TRUE)) && stats::sd(x, na.rm = TRUE) > 0
+    else length(unique(x[!is.na(x)])) > 1
+  }, logical(1))
+  CAST::trainDI(model, variables = predictors[keep_pred], LPD = LPD, verbose = FALSE)
 }
 
 
@@ -244,6 +329,214 @@ plattCalibrate <- function(truth, prob){
 #' \code{PROJ_ROOT}'s own \code{results/} tree. Defaults to that tree; override to run a
 #' parallel comparison (e.g. a different train/test split strategy) without reading or
 #' overwriting anything under the default results.
+#' Write the Pr / AOA / SE spatial surfaces for a fitted model.
+#'
+#' Extracted from \code{modeller()} so it can also be driven directly against a model
+#' already on disk, without rebuilding the training frame (see
+#' scripts/First_modelling/predict_surfaces_cli.R). Settings and output paths match
+#' \code{modeller()}'s own exactly.
+#'
+#' @param fname fit identifier (e.g. "1arc-Iteration1-PA1:4DO:0-Seed5006").
+#' @param resolution,iteration parsed out of fname; drive tile counts and scratch paths.
+#' @param rf_model ranger model for Pr + SE.
+#' @param model caret model for AOA (CAST needs its folds/trainDI).
+#' @param platt_apply Platt mapping applied to the presence-class probability (identity
+#' under W0, platt$apply under WKDE/WMAH).
+#' @param rast_dat terra SpatRaster predictor stack.
+#' @param results_root directory holding the standard subfolders; outputs go to
+#' \code{<results_root>/suitability_maps/}.
+#' @param se_prediction skip the SE block when FALSE.
+#' @param cores forwarded to the SE helper (\code{num.threads = cores/4}).
+predict_surfaces <- function(fname, resolution, iteration, rf_model, model,
+                             platt_apply, rast_dat, results_root,
+                             se_prediction = TRUE,
+                             cores = parallel::detectCores(),
+                             aoa_reference = 'test', p2proc = NULL){
+
+  pout <- paste0(results_root, '/suitability_maps')
+  dir.create(pout, showWarnings = FALSE, recursive = TRUE)
+  ###################      PREDICT ONTO SURFACE        #########################
+
+  if(!file.exists(file.path(pout, paste0(fname, '-Pr.tif')))){
+
+    pr <- function(...){
+      pp <- predict(..., type = 'response', num.threads = 1)$predictions
+      pp[, 2] <- platt_apply(pp[, 2])
+      pp[, 1] <- 1 - pp[, 2]
+      pp
+    }
+
+    if(resolution %in% c('3arc', '1arc')){ntile = 1} else
+      if(resolution == '1-3arc'){ntile = 2} else {ntile = 4}
+
+    if(ntile > 1){
+
+     tile_path_4pr <- file.path(pout, paste0('tilesPR', '_', resolution))
+     if(file.exists(tile_path_4pr)){
+       message('Tiles already created for this resolution, skipping to prediction!\n')
+     } else {
+
+        dir.create(tile_path_4pr, showWarnings = F); message('Making tiles for prediction')
+        template <- rast(nrows = ntile, ncols = ntile, extent = ext(rast_dat), crs = crs(rast_dat))
+        terra::makeTiles(rast_dat, template, filename = file.path(tile_path_4pr, "tile_.tif"))
+        rm(template)
+      }
+
+     tiles <- file.path(tile_path_4pr, list.files(tile_path_4pr))
+     pr_tile_path <- file.path(pout, paste0('pr_tiles', '_', resolution, iteration))
+     dir.create(pr_tile_path, showWarnings = F)
+
+     message('Writing Predicted Probability to Raster using tiles - this while take some time')
+     pb <- txtProgressBar(
+       min = 0,  max = length(tiles), style = 3, width = 50, char = "+")
+     for (i in seq_along(tiles)){
+
+       if(!file.exists(file.path(pr_tile_path, paste0(i, '.tif')))){
+       terra::predict(
+         rast(tiles[i]), rf_model, f = pr,
+         filename = file.path(pr_tile_path, paste0(i, '.tif')),
+          overwrite = T, na.rm=TRUE)
+        setTxtProgressBar(pb, i)
+        gc(verbose = FALSE)
+     }
+     close(pb)
+    }
+
+     mos <- terra::mosaic(sprc(
+       file.path(pr_tile_path, list.files(pr_tile_path))
+     ), fun = 'mean')
+      writeRaster(
+        mos[[2]],
+        wopt = list(names = 'Probability'),
+       filename = file.path(pout, paste0(fname, '-Pr.tif')))
+
+    rm(mos)
+
+    # the Pr.tif mosaic above is now the durable output; these scratch tiles (the split
+    # predictor stack, and the per-tile predictions) aren't needed once it exists.
+    unlink(tile_path_4pr, recursive = TRUE)
+    unlink(pr_tile_path, recursive = TRUE)
+
+    } else { # in these cases, we only need to use a single tile for prediction, we can
+     # just use the existing virtual raster to do this.
+
+      if(!file.exists(file.path(pout, paste0(fname, '-Pr.tif')))){
+      message('Writing Predicted Probability to Raster')
+        terra::predict( # rasters, skip straight to modelling.
+          cores = 1, f = pr,
+          rast_dat, rf_model, cpkgs = "ranger",
+          filename = file.path(pout, paste0(resolution, '-IterationCoarse', iteration, '.tif')),
+          wopt = list(names = 'predicted_suitability'), na.rm=TRUE,
+          overwrite = T)
+
+        writeRaster( # we wrote a raster with both predicted class probabilities onto it.
+        # we don't want both, we are going to 'rewrite' the raster so only one class remains.
+          rast(
+            file.path(
+              pout, paste0(resolution, '-IterationCoarse', iteration, '.tif')))[[2]],
+          file.path(pout, paste0(fname, '-Pr.tif')),
+          overwrite = T
+      )
+      file.remove(
+        file.path(
+          pout, paste0(resolution, '-IterationCoarse', iteration, '.tif')
+          )
+        )
+      } else {
+        'Predicted Probability Raster already exists - skipping.'}
+    }
+
+  gc(verbose = FALSE)
+
+  }
+
+  ################ AREA OF APPLICABILITY SURFACE    ############################
+  # Skip when the surfaces already exist (matches the Pr-raster guard above). Building them -
+  # trainDI + block-wise aoa() + LPD - is expensive, especially at 1/3 arc-second, so don't
+  # redo it on every resume/re-run. aoaSurfaces() also self-skips under overwrite = FALSE.
+  aoa_tag <- switch(aoa_reference, train = '', presence = '-presence', test = '-test')
+  if(!file.exists(file.path(results_root, 'suitability_maps',
+                             paste0(fname, '-AOA', aoa_tag, '-surfaces.tif')))){
+    # LPD = FALSE: per-pixel local point density is the dominant cost at 1-3arc, and
+    # nothing downstream reads the LPD layer; AOA raster writers do, binary -AOA.tif readers
+    # do. Parallelise terra::predict via cores. aoa_reference = 'test' builds the reference
+    # from held-out test presences + test field absences (pseudo-absences dropped).
+    aoaSurfaces(model, rast_dat, fname, results_root, LPD = FALSE,
+                cores = max(1, cores - 2), reference = aoa_reference,
+                p2proc = p2proc, resolution = resolution)
+  }
+
+  ###############      STANDARD ERROR PREDICTION        ########################
+  # SE predictions are memory-heavy; tile the raster, predict per tile, mosaic.
+  # Note the ranger package calls this `se` but it's actually a confidence
+  # interval - https://github.com/imbs-hl/ranger/issues/136
+
+  if(se_prediction == TRUE){
+
+  tile_path_4se <- file.path(pout, paste0(resolution, 'TilesSE'))
+  final_se_path <- file.path(pout, paste0(resolution, 'SETiles'))
+
+  # tile count tuned so per-tile size stays under ~200MB (empirical safe limit).
+  if(resolution == '3arc'){ntile = 2} else
+    if(resolution == '1arc'){ntile = 6} else
+      if(resolution == '1-3arc'){ntile = 16}
+
+  if(resolution == '3m'){
+    'Confidence intervals are not produced at this resolution.'}  else {
+
+    # don't create the tiles if they already exist.
+    if(file.exists(tile_path_4se)){
+      message('Tiles for SE exist at this resolution, skipping to predict.')} else {
+
+        message('Making tiles for prediction of standard errors')
+        dir.create(tile_path_4se, showWarnings = F)
+        dir.create(final_se_path, showWarnings = F)
+
+        template <- rast(nrows = ntile, ncols = ntile, extent = ext(rast_dat), crs = crs(rast_dat))
+        terra::makeTiles(rast_dat, template, filename = file.path(tile_path_4se, "tile_.tif"))
+        rm(template)
+    }
+
+    tiles <- file.path(tile_path_4se, list.files(tile_path_4se))
+    se <- function(...) predict(..., type = 'se', se.method = 'infjack',
+                               predict.all = FALSE,
+                                probability = TRUE, num.threads = cores/4)$se
+
+    # # predict the standard error onto the tiles.
+    # create and initialize progress bar
+    message('Predicting SE to tiles; this may take a really long time')
+    pb <- txtProgressBar(
+      min = 0,  max = length(tiles), style = 3, width = 50, char = "+")
+
+    for (i in seq_along(tiles)){
+      if(!file.exists(file.path(final_se_path, paste0('SE', i, '.tif')))){ # in case of crash, pick up where left off.
+      terra::predict(
+        rast(tiles[i]), rf_model, f = se,
+        filename = file.path(final_se_path, paste0('SE', i, '.tif')),
+        overwrite = T, na.rm=TRUE)
+      gc(verbose = FALSE)}
+      setTxtProgressBar(pb, i)
+    }
+    close(pb)
+
+    mos <- terra::mosaic(sprc(
+      file.path(final_se_path, list.files(final_se_path))
+    ), fun = 'mean')
+    writeRaster(
+      mos[[2]],
+      wopt = list(names = 'standardError'),
+      filename = file.path(pout, paste0(fname, '-SE.tif')),
+      overwrite = T)
+    gc(verbose = FALSE)
+    }
+    unlink(final_se_path, recursive = TRUE)
+    unlink(tile_path_4se, recursive = TRUE)
+  }
+
+  invisible()
+}
+
+
 modeller <- function(x, resolution, iteration, se_prediction, p2proc, train_split,
                      PAratio, distOrder, seed = 1, predict_surface = TRUE,
                      split = NULL, part = NULL, weight_scheme = 'W0',
@@ -547,182 +840,12 @@ modeller <- function(x, resolution, iteration, se_prediction, p2proc, train_spli
   eval_tab <- if(file.exists(eval_path)) read.csv(eval_path) else NULL
 
   if(predict_surface){
-
-  pout <- paste0(results_root, '/suitability_maps')
-  ###################      PREDICT ONTO SURFACE        ######################### 
-  
-  if(!file.exists(file.path(pout, paste0(fname, '-Pr.tif')))){
-  
-    pr <- function(...){
-      pp <- predict(..., type = 'response', num.threads = 1)$predictions
-      pp[, 2] <- platt_apply(pp[, 2])
-      pp[, 1] <- 1 - pp[, 2]
-      pp
-    }
-  
-    if(resolution %in% c('3arc', '1arc')){ntile = 1} else 
-      if(resolution == '1-3arc'){ntile = 2} else {ntile = 4}  
-  
-    if(ntile > 1){
-    
-     tile_path_4pr <- file.path(pout, paste0('tilesPR', '_', resolution))
-     if(file.exists(tile_path_4pr)){
-       message('Tiles already created for this resolution, skipping to prediction!\n')
-     } else {
-  
-        dir.create(tile_path_4pr, showWarnings = F); message('Making tiles for prediction')
-        template <- rast(nrows = ntile, ncols = ntile, extent = ext(rast_dat), crs = crs(rast_dat))
-        terra::makeTiles(rast_dat, template, filename = file.path(tile_path_4pr, "tile_.tif"))
-        rm(template)
-      }
-    
-     tiles <- file.path(tile_path_4pr, list.files(tile_path_4pr))
-     pr_tile_path <- file.path(pout, paste0('pr_tiles', '_', resolution, iteration))
-     dir.create(pr_tile_path, showWarnings = F)
-    
-     message('Writing Predicted Probability to Raster using tiles - this while take some time')
-     pb <- txtProgressBar(
-       min = 0,  max = length(tiles), style = 3, width = 50, char = "+")
-     for (i in seq_along(tiles)){
-       
-       if(!file.exists(file.path(pr_tile_path, paste0(i, '.tif')))){
-       terra::predict(
-         rast(tiles[i]), rf_model, f = pr, 
-         filename = file.path(pr_tile_path, paste0(i, '.tif')),
-          overwrite = T, na.rm=TRUE)
-        setTxtProgressBar(pb, i)
-        gc(verbose = FALSE)
-     }
-     close(pb)
-    }
-    
-     mos <- terra::mosaic(sprc(
-       file.path(pr_tile_path, list.files(pr_tile_path))
-     ), fun = 'mean')
-      writeRaster(
-        mos[[2]], 
-        wopt = list(names = 'Probability'),
-       filename = file.path(pout, paste0(fname, '-Pr.tif')))
-    
-    rm(mos)
-
-    # the Pr.tif mosaic above is now the durable output; these scratch tiles (the split
-    # predictor stack, and the per-tile predictions) aren't needed once it exists.
-    unlink(tile_path_4pr, recursive = TRUE)
-    unlink(pr_tile_path, recursive = TRUE)
-
-    } else { # in these cases, we only need to use a single tile for prediction, we can
-     # just use the existing virtual raster to do this. 
-    
-      if(!file.exists(file.path(pout, paste0(fname, '-Pr.tif')))){
-      message('Writing Predicted Probability to Raster')
-        terra::predict( # rasters, skip straight to modelling. 
-          cores = 1, f = pr, 
-          rast_dat, rf_model, cpkgs = "ranger",
-          filename = file.path(pout, paste0(resolution, '-IterationCoarse', iteration, '.tif')),
-          wopt = list(names = 'predicted_suitability'), na.rm=TRUE,
-          overwrite = T)
-    
-        writeRaster( # we wrote a raster with both predicted class probabilities onto it. 
-        # we don't want both, we are going to 'rewrite' the raster so only one class remains. 
-          rast(
-            file.path(
-              pout, paste0(resolution, '-IterationCoarse', iteration, '.tif')))[[2]],
-          file.path(pout, paste0(fname, '-Pr.tif')), 
-          overwrite = T
-      )
-      file.remove(
-        file.path(
-          pout, paste0(resolution, '-IterationCoarse', iteration, '.tif')
-          )
-        )
-      } else {
-        'Predicted Probability Raster already exists - skipping.'}
-    }
-  
-  gc(verbose = FALSE)
-
-  }
-  
-  
-  
-  ################ AREA OF APPLICABILITY SURFACE    ############################
-  if(!exists('rf_model')){
-    rf_model <- readRDS(paste0(results_root, '/models/', fname, '.rds'))
-  }
-  # Skip when the surfaces already exist (matches the Pr-raster guard above). Building them -
-  # trainDI + block-wise aoa() + LPD - is expensive, especially at 1/3 arc-second, so don't
-  # redo it on every resume/re-run. aoaSurfaces() also self-skips under overwrite = FALSE.
-  if(!file.exists(file.path(results_root, 'suitability_maps', paste0(fname, '-AOA-surfaces.tif')))){
-    aoaSurfaces(model, rast_dat, fname, results_root)
-  }
-  
-  ###############      STANDARD ERROR PREDICTION        ########################
-  # SE predictions are memory-heavy; tile the raster, predict per tile, mosaic.
-  # Note the ranger package calls this `se` but it's actually a confidence
-  # interval - https://github.com/imbs-hl/ranger/issues/136
-
-  if(se_prediction == TRUE){
-
-  tile_path_4se <- file.path(pout, paste0(resolution, 'TilesSE'))
-  final_se_path <- file.path(pout, paste0(resolution, 'SETiles'))
-
-  # tile count tuned so per-tile size stays under ~200MB (empirical safe limit).
-  if(resolution == '3arc'){ntile = 2} else
-    if(resolution == '1arc'){ntile = 6} else
-      if(resolution == '1-3arc'){ntile = 16}
-  
-  if(resolution == '3m'){
-    'Confidence intervals are not produced at this resolution.'}  else {
-  
-    # don't create the tiles if they already exist.
-    if(file.exists(tile_path_4se)){
-      message('Tiles for SE exist at this resolution, skipping to predict.')} else {
-     
-        message('Making tiles for prediction of standard errors')
-        dir.create(tile_path_4se, showWarnings = F)
-        dir.create(final_se_path, showWarnings = F)
-      
-        template <- rast(nrows = ntile, ncols = ntile, extent = ext(rast_dat), crs = crs(rast_dat))
-        terra::makeTiles(rast_dat, template, filename = file.path(tile_path_4se, "tile_.tif"))
-        rm(template)
-    }
-  
-    tiles <- file.path(tile_path_4se, list.files(tile_path_4se))
-    se <- function(...) predict(..., type = 'se', se.method = 'infjack',
-                               predict.all = FALSE,
-                                probability = TRUE, num.threads = cores/4)$se
-  
-    # # predict the standard error onto the tiles.
-    # create and initialize progress bar
-    message('Predicting SE to tiles; this may take a really long time')
-    pb <- txtProgressBar( 
-      min = 0,  max = length(tiles), style = 3, width = 50, char = "+")
-  
-    for (i in seq_along(tiles)){
-      if(!file.exists(file.path(final_se_path, paste0('SE', i, '.tif')))){ # in case of crash, pick up where left off. 
-      terra::predict(
-        rast(tiles[i]), rf_model, f = se, 
-        filename = file.path(final_se_path, paste0('SE', i, '.tif')),
-        overwrite = T, na.rm=TRUE)
-      gc(verbose = FALSE)}
-      setTxtProgressBar(pb, i)
-    }
-    close(pb)
-  
-    mos <- terra::mosaic(sprc(
-      file.path(final_se_path, list.files(final_se_path))
-    ), fun = 'mean')
-    writeRaster(
-      mos[[2]],
-      wopt = list(names = 'standardError'),
-      filename = file.path(pout, paste0(fname, '-SE.tif')),
-      overwrite = T)
-    gc(verbose = FALSE)
-    }
-    unlink(final_se_path, recursive = TRUE)
-    unlink(tile_path_4se, recursive = TRUE)
-  }
+    # modeller() historically fit AOA with the full training reference; keep that default
+    # here so existing pipelines don't change behaviour. The standalone predict_surfaces
+    # CLI opts into reference = 'test' for the held-out comparison analysis.
+    predict_surfaces(fname, resolution, iteration, rf_model, model, platt_apply,
+                     rast_dat, results_root, se_prediction = se_prediction,
+                     cores = cores, aoa_reference = 'train', p2proc = p2proc)
   }
 
   invisible(list(fname = fname, metrics = eval_tab))

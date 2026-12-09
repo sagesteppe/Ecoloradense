@@ -589,7 +589,21 @@ gbs <- function(rec, cv, train, test, resp, tune_gr, mode, engine, objective, le
 #' @param return_early logical, if TRUE (default) return the assembled plot-level
 #' data.frame without fitting any density models - the behavior `ModelInterpretation.Rmd`
 #' relies on for PDP-plot exploration. Set FALSE to actually run `densityModeller()`.
-wrapper <- function(x, return_early = TRUE){
+#' @param sm_dir directory holding the `-Pr.tif` surface named in `x`. Defaults to
+#' `results/suitability_maps/` (the original pipeline's location). Point at e.g.
+#' `Results_spatialmapping_splittau_phase2/suitability_maps/` to score density against
+#' the phase-2 Platt-corrected surfaces.
+#' @param fp output root for `densityModeller()` (expects `models/`, `modelsTune/`,
+#' `tables/`, `test_data/` subdirs - created if missing). Defaults to
+#' `results/count_models/`.
+#' @param bn basename for `densityModeller()`'s on-disk products. Defaults to
+#' `gsub('DO.*$', '', x)` (strips DO/Seed/suffix, collapsing all seeds into one
+#' basename). Pass a seed-qualified bn when running multiple seeds into the same
+#' `fp` so their outputs do not collide.
+wrapper <- function(x, return_early = TRUE,
+                    sm_dir = file.path(PROJ_ROOT, 'results', 'suitability_maps'),
+                    fp     = file.path(PROJ_ROOT, 'results', 'count_models'),
+                    bn     = gsub('DO.*$', '', x)){
 
   res <- gsub('-I.*$', '', x)
   res_string <- switch(res,
@@ -599,28 +613,28 @@ wrapper <- function(x, return_early = TRUE){
                        "3arc" = "90m",
                        stop("Input to `res` invalid. Need be one of: 3, 10, 30, 90")
   )
-  
+
   ct <- sf::st_read(
     file.path(PROJ_ROOT, 'data', 'Data4modelling', paste0(res_string, '-count-iter1.gpkg')
     ), quiet = TRUE
   ) |>
     dplyr::select(Prsnc_M, Prsnc_J, Lctn_bb)
-  
+
   p2proc = paste0(PROJ_ROOT, '/data/spatial/processed')
-  rast_dat <- rastReader(paste0('dem_', res), p2proc) 
-  
-  r <- terra::rast(file.path(PROJ_ROOT, 'results', 'suitability_maps', x))
-  
+  rast_dat <- rastReader(paste0('dem_', res), p2proc)
+
+  r <- terra::rast(file.path(sm_dir, x))
+
   df <- dplyr::bind_cols(
-    ct, 
-    dplyr::select(terra::extract(rast_dat, ct), -ID), 
+    ct,
+    dplyr::select(terra::extract(rast_dat, ct), -ID),
     Pr.SuitHab = terra::extract(r, ct)[,2]
-  ) |> 
+  ) |>
     filter(Lctn_bb != 'PABA') |>
     mutate(Prsnc_All = Prsnc_J + Prsnc_M, .before = 1) |>
     tidyr::drop_na() |>
     select(-Prsnc_J, -Prsnc_M)
-  
+
   ## this just here for playing wiht PDP plots!!!
   if(return_early){ return(df) }
 
@@ -628,7 +642,11 @@ wrapper <- function(x, return_early = TRUE){
   df$Longitude <- coords[,1]
   df$Latitude <- coords[,2]
 
-  densityModeller(df, fp = paste0(PROJ_ROOT, '/results/count_models'), bn = gsub('DO.*$', '', x))
+  for(sub in c('models', 'modelsTune', 'tables', 'test_data')){
+    dir.create(file.path(fp, sub), showWarnings = FALSE, recursive = TRUE)
+  }
+
+  densityModeller(df, fp = fp, bn = bn)
 
 }
 
