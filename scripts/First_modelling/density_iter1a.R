@@ -20,7 +20,18 @@
 ##   Rscript First_modelling/density_iter1a.R baseline        # baseline only
 ##   Rscript First_modelling/density_iter1a.R <tag>           # one row by tag (first col)
 
+## Package set mirrors First_modelling/abundance_phaseB_run.R - densityModeller()
+## relies on these being attached (it uses bare caret::predictors(), etc.).
+suppressPackageStartupMessages({
+  library(tidyverse); library(sf); library(terra); library(brms); library(Metrics)
+  library(parsnip); library(workflows); library(xgboost); library(bonsai); library(lightgbm)
+  library(caret); library(future); library(CAST); library(gstat); library(twinning)
+  library(tibble)
+})
+options(future.globals.maxSize = 8 * 1024^3)
 source('functions.R')
+source('Census_uncertainty/density_bayes.R')
+source('Census_uncertainty/density_conformal.R')
 
 args <- commandArgs(trailingOnly = TRUE)
 mode <- if(length(args) >= 1) args[1] else 'all'

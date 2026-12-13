@@ -1,0 +1,58 @@
+"Model","Metric","Value"
+"Arithmetic Mean","MAE",10.2631757661139
+"Arithmetic Mean","MSE",336.722494642512
+"Arithmetic Mean","RMSE",18.3499998540194
+"IDW (idp=2)","MAE",10.4958518121826
+"IDW (idp=2)","MSE",415.252344767528
+"IDW (idp=2)","RMSE",20.3777414049626
+"Ordinary Kriging","MAE",10.879137563434
+"Ordinary Kriging","MSE",343.465490959589
+"Ordinary Kriging","RMSE",18.5328219912562
+"kNN (within pop)","MAE",8.77427184466019
+"kNN (within pop)","MSE",277.556140776699
+"kNN (within pop)","RMSE",16.660016229785
+"kNN (across pop)","MAE",10.7268004026103
+"kNN (across pop)","MSE",406.652633842656
+"kNN (across pop)","RMSE",20.1656300135318
+"XGB Poisson Spat.","MAE",7.05909485907918
+"XGB Poisson Spat.","MSE",292.250018569718
+"XGB Poisson Spat.","RMSE",17.0953215404016
+"XGB Poisson","MAE",7.90768721287401
+"XGB Poisson","MSE",282.173274014129
+"XGB Poisson","RMSE",16.7980139901754
+"XBG Tweedie Spat.","MAE",7.39175400416404
+"XBG Tweedie Spat.","MSE",337.80803724514
+"XBG Tweedie Spat.","RMSE",18.3795548707019
+"XGB Tweedie","MAE",7.20158751142546
+"XGB Tweedie","MSE",249.515425603166
+"XGB Tweedie","RMSE",15.7960572803205
+"LGBM Poisson Spat.","MAE",6.64010536250173
+"LGBM Poisson Spat.","MSE",281.980731955364
+"LGBM Poisson Spat.","RMSE",16.7922819162663
+"LGBM Poisson","MAE",9.01170263805284
+"LGBM Poisson","MSE",394.9194076456
+"LGBM Poisson","RMSE",19.8725792902079
+"Poisson","MAE",6.86689397484253
+"Poisson","MSE",162.875026754431
+"Poisson","RMSE",12.7622500662865
+"NegBin","MAE",11.6466749811477
+"NegBin","MSE",1028.79738564798
+"NegBin","RMSE",32.074871560896
+"Hurdle Poisson","MAE",123.708927166665
+"Hurdle Poisson","MSE",187061.588175658
+"Hurdle Poisson","RMSE",432.50617125731
+"Hurdle NegBin","MAE",11.3180446753991
+"Hurdle NegBin","MSE",343.300981512573
+"Hurdle NegBin","RMSE",18.5283831327122
+"XGB Poisson Spat.","IntervalWidth90_split",31.1799551010132
+"XGB Poisson Spat.","IntervalWidth90_cvplus",42.4387462973594
+"XGB Poisson","IntervalWidth90_split",38.902336025238
+"XGB Poisson","IntervalWidth90_cvplus",40.6980567932129
+"XBG Tweedie Spat.","IntervalWidth90_split",34.6569515228271
+"XBG Tweedie Spat.","IntervalWidth90_cvplus",44.6150309205055
+"XGB Tweedie","IntervalWidth90_split",40.9638622283935
+"XGB Tweedie","IntervalWidth90_cvplus",39.7778192996979
+"LGBM Poisson Spat.","IntervalWidth90_split",38.5691139753172
+"LGBM Poisson Spat.","IntervalWidth90_cvplus",44.7269782191556
+"LGBM Poisson","IntervalWidth90_split",41.012992770274
+"LGBM Poisson","IntervalWidth90_cvplus",38.7370995374948

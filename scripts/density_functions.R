@@ -552,7 +552,7 @@ gbs <- function(rec, cv, train, test, resp, tune_gr, mode, engine, objective, le
     tune::extract_parameter_set_dials() |>
     dials::grid_regular(levels = levels)
 
-  future::plan(multisession, workers = if(is_lgbm) parallel::detectCores()/2 else parallel::detectCores())
+  future::plan(future::multisession, workers = if(is_lgbm) parallel::detectCores()/2 else parallel::detectCores())
   params <- model |>
     tune_race_anova_safe(
       rec,
