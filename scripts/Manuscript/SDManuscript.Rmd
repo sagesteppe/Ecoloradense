@@ -824,6 +824,10 @@ rm(oos_m, gt_m, reg_df, oosgt, ci, int_p, results_txt, vd, sd_cell, n_seed, cell
 ### 3.6.3 The effect of different presences in train and test splits on model evaluation
 
 
+### 3.6.4 Downstream gains for plant-density models
+
+Refitting the density stack on the iteration-1a Platt-calibrated PR surfaces (Section 2.8) reduced test-plot MAE within the AOA by $\sim$18% in the low-elevation phase (Cochetopa Dome, $n = 20$) and $\sim$12% in the high-elevation phase ($n = 87$), averaged across the ML rungs; the best per-phase model dropped from 27.2 to 19.3 plants per 3$\times$3 m quadrat (low) and from 4.0 to 3.2 (high), with nulls essentially unchanged as expected.
+
 ### 3.7 | Final Results
 
 ```{r Final Suitability Map, out.width='100%'}

@@ -508,6 +508,18 @@ densityModeller <- function(x, bn, fp, brms_families = NULL, brms_refit_args = l
 
   write.csv(metrrs, file.path(fp, 'tables', paste0(bn, metric_suffix, '.csv')), row.names = FALSE)
 
+  # Per-plot predictions for domain-stratified evaluation (AOA / distance cuts).
+  # Every mods[[k]]$Predicted is in the same row order as `test`, and brms_final
+  # predicts the same test fold - so we bundle them with the test geometry +
+  # Lctn_bb, and the downstream aggregator re-attaches AOA and distance tags.
+  perplot <- list(
+    mods          = stats::setNames(mods, namev),
+    brms_promoted = list(family = brms_cv$best$family_name,
+                         predictions = brms_final$Predictions),
+    test          = test[, c('Lctn_bb','Longitude','Latitude')]  # keeps sfc
+  )
+  saveRDS(perplot, file.path(fp, 'tables', paste0(bn, metric_suffix, '-preds-perplot.rds')))
+
   message(sprintf('[timing] densityModeller() TOTAL: %.1fs', as.numeric(difftime(Sys.time(), t_total, units = 'secs'))))
 
   invisible(list(metrics = metrrs, brms_promoted = brms_final, conformal = conformal_ml))
