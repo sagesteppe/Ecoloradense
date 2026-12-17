@@ -56,6 +56,8 @@ header-includes:
       \par
       \vskip 1.5em}
   - \makeatother
+  - \usepackage{tcolorbox}
+  - \tcbuselibrary{breakable}
 ---
 
 ```{r global-options, include=FALSE}
@@ -115,8 +117,8 @@ Studies of how positional error in occurrence records affects ENM predictions ha
 For real species, models built in more heterogeneous environments and at finer resolutions (ca. 3 arc-seconds to 10 arc-minutes; the latter ~14.5 km at 38$^\circ$ N) show only minor decreases in performance [@graham2008influence; @smith2023including], whereas for virtual species, increasing positional error has drastic effects on model predictions [@gabor2022positional].
 Whether fine-resolution ENMs remain reliable for narrow endemics in heterogeneous terrain therefore remains unclear. 
 
-An ENM predicts a single variable: the probability of suitable habitat for the taxon (taddeo2026diversitydistributions).
-However, most conservation applications require the species' realised distribution [CITE].
+An ENM predicts a single variable: the probability of suitable habitat for the taxon [@taddeo2026species].
+However, most conservation applications require the species' realised distribution [@guisan2013predicting].
 Several studies have coupled ENM predictions with dispersal models, on the grounds that whether a population occupies suitable habitat depends on propagule dispersal and establishment, not on the fundamental niche alone [@guisan2005predicting; @franklin2010moving; @engler2009migclim].
 These efforts have largely focused on connecting currently suitable habitat to habitat predicted to be suitable under climate change [@engler2009migclim; @bocedi2014range], rather than on detecting populations that already exist but remain undiscovered.
 To assist practitioners in detecting new populations or extending the known extent of existing populations, we propose modelling plant occupancy as a random variable that depends on distance from known occupied sites.
@@ -140,6 +142,37 @@ Here, using *Eriogonum coloradense*, a narrow endemic of the south-central Rocky
 
 # 2 | Methods
 
+```{=latex}
+\begin{tcolorbox}[title={Box 1 | Glossary}, breakable, colback=white,
+  colframe=black!60, fonttitle=\bfseries]
+\singlespacing\small
+
+\textbf{Evaluating predictions}
+\begin{description}
+\item[PR-AUC] Area under the precision--recall curve. Precision is the share of predicted presences that are real; recall is the share of real presences that are predicted. Its no-skill baseline equals prevalence, so raw values cannot be compared between data sets with different prevalence; we therefore report nAP.
+\item[nAP] Normalised average precision, (AP $-$ $\pi$)/(1 $-$ $\pi$), where AP is average precision (a step-wise estimate of PR-AUC) and $\pi$ is prevalence. Zero is no skill, one is perfect, and negative values are worse than random.
+\item[Boyce index] Measures whether presences become more concentrated, relative to what chance would give, as predicted suitability rises. It ranges from $-1$ to 1, with 0 random. Being rank-based, it ignores the magnitude of predictions.
+\item[Cox intercept] Measures overall bias in predicted probabilities. Unbiased models have values near zero; models that over-predict have negative values, and models that under-predict positive values.
+\item[Cox slope] Measures how well predicted probabilities are scaled. A well-scaled model has a value near one; overconfident models (predictions too extreme) fall below one, and underconfident models above it.
+\item[Platt scaling] Recalibration that fits a logistic regression of observed presence and absence on a model's raw scores, then uses it to convert scores to probabilities. It changes calibration but not the ranking of predictions, so it leaves ROC-AUC, nAP and the Boyce index unchanged.
+\end{description}
+
+\textbf{Extrapolation and cross-validation}
+\begin{description}
+\item[AOA] Area of applicability: the areas whose predictor values resemble those of the training data closely enough that cross-validated error should hold. Predictions outside it are extrapolations. Here it was built from presences only.
+\item[Spatial cross-validation] Cross-validation in which training and test data are separated in space rather than at random, so that test points cannot be predicted simply from near-identical neighbours in the training data.
+\item[LMPO] Leave-multiple-populations-out cross-validation. Presences within 500 m of one another are grouped into populations, and each fold withholds whole populations. It tests prediction of populations the model has never seen, i.e. population discovery.
+\item[Spatial mapping] Cross-validation in which populations are divided among folds, so test points come from populations that are also represented in training. It tests prediction of gaps within known occupied habitat.
+\end{description}
+
+\textbf{Thresholds}
+\begin{description}
+\item[Sensitivity] The true-positive rate: the proportion of observed presences predicted as present at a given threshold.
+\item[Specificity] The true-negative rate: the proportion of observed absences predicted as absent at a given threshold.
+\end{description}
+\end{tcolorbox}
+```
+
 ### 2.1 | Study Species & System
 *Eriogonum coloradense* Small (Polygonaceae) is a synoecious, mat-forming perennial herb endemic to the south-central Rocky Mountains of Colorado, U.S.A.
 Its known range spans five counties and includes 22 documented populations, which occur across a wide span of elevations (2700--3900 m a.s.l.), slopes, aspects, soil types, and habitats, from high-elevation sagebrush steppe through subalpine grasslands to alpine slopes.
@@ -160,8 +193,9 @@ Digital elevation models (DEMs) at 3 and 1 arc-second resolution [TYPE], and 1/3
 From these, we derived most geomorphometric variables with WhiteboxTools [@wu2022whitebox], and heat load and diurnal anisotropic heat indices with spatialEco [@evans2025spatialeco].
 Vegetation cover was represented by three continuous cover classes (forest, shrub, and herbaceous), each formed by the corresponding classes of the consensus land-cover dataset [@tuanmu2014global].
 
-ClimateNA [@wang2016locally] was used to downscale gridMET data [CITE] to 3 arc-second resolution; these surfaces were then bilinearly interpolated to 1 and 1/3 arc-second.
-Gray-level co-occurrence matrix (GLCM) texture metrics were computed from 2023 NAIP aerial imagery [CITE] with the glcm R package [@zvoleff2020glcm], using default settings and a 5 × 5 pixel window, and bilinearly resampled to [EACH MODEL RESOLUTION?].
+ClimateNA [@wang2016locally] was used to downscale gridMET data [@abatzoglou2013development] to 3 arc-second resolution; these surfaces were then bilinearly interpolated to 1 and 1/3 arc-second.
+Gray-level co-occurrence matrix (GLCM) texture metrics were derived from 2023 NAIP aerial imagery [@usda2023naip] with the glcm R package [@zvoleff2020glcm]. 
+The imagery was first resampled to each model resolution, and texture was then computed with a 5 × 5 cell window. 
 In total, 50 predictor variables were available for the ENMs at all resolutions.
 
 ### 2.3 | Ground Verification (H1)
@@ -234,8 +268,7 @@ Plant density (plants per 3 $\times$ 3 m quadrat) was modelled with a ladder of 
 Because low-elevation plots hold roughly six times as many plants as high-elevation plots, models were fit and scored separately for each of two elevation phases (low: [RANGE]; high: [RANGE]). 
 Within each phase, training and test sets were split by data twinning on rescaled coordinates and counts [@vakayil2026twinning].  
 
-We distinguish three scenarios for converting the density surface into a census estimate, depending on whether a population lies within the area of applicability (AOA; Section 2.8) and whether it has field plots. 
-The AOA comprises areas whose predictor values resemble those of the training data; areas outside it require extrapolation. 
+We distinguish three scenarios for converting the density surface into a census estimate, depending on whether a population lies within the area of applicability (AOA; Box 1) and whether it has field plots.
 Populations with plot data are described, populations within the AOA but without plot data are predicted, and populations outside the AOA are extrapolated. 
 Within the AOA, Bayesian hierarchical models are preferred because their posterior credible intervals provide a direct estimate of uncertainty. 
 However, their spatial terms carry little information about unsampled areas, so predicted populations may require machine-learning models, whose uncertainty is computationally costly to estimate. 
@@ -243,7 +276,7 @@ Outside the AOA, covariate-based models cannot be applied reliably; simpler spat
 
 The ladder comprised four tiers: (1) null baselines, (2) spatial interpolators, (3) Bayesian hierarchical models, and (4) gradient-boosted trees. 
 The null models predicted the per-phase mean and median. 
-The interpolators were ordinary kriging [@pebesma2004gstat], inverse-distance weighting with an inverse-square kernel, and $k$-nearest-neighbour averaging ($k$ = [?]); this tier also included a Poisson GLM with habitat suitability as its single covariate. 
+The interpolators were ordinary kriging [@pebesma2004gstat], inverse-distance weighting with an inverse-square kernel, and $k$-nearest-neighbour averaging ($k$ = (k = 5, averaged within populations, or across population means where a population had no training plots); this tier also included a Poisson GLM with habitat suitability as its single covariate. 
 The Bayesian hierarchical models were fit with brms [@burkner2017brms] using Poisson, negative-binomial, and hurdle negative-binomial likelihoods, each with population as a fixed effect and a Gaussian-process spatial term. 
 The gradient-boosted trees were XGBoost with Poisson and Tweedie likelihoods, and LightGBM with Poisson likelihoods [@chen2016xgboost; @ke2017lightgbm]. 
 
@@ -253,8 +286,7 @@ The gradient-boosted trees were XGBoost with Poisson and Tweedie likelihoods, an
 
 ### 2.7 | Population Boundaries (H4b)
 
-Population boundaries were delineated by thresholding the continuous habitat suitability surface from the best-performing model using two different threshold-selection rules 1) sensitivity, and 2) equal sensitivity and specificity [@hijman2024dismo]. 
-Sensitivity is the ability of a model to accurately predict occurrences at the expense of false positives, while equalizing it with specificity balances accuracy of both classes [@hijman2024dismo].
+Population boundaries were delineated by thresholding the continuous habitat suitability surface from the best-performing model using two different threshold-selection rules: 1) a fixed sensitivity of 0.9, and 2) the maximum sum of sensitivity and specificity [@hijman2024dismo].
 Because the sensitivity-rule polygons were nested entirely within the spec_sens-rule polygons rather than crossing them, we used the smaller (sensitivity-rule) polygon's outer edge as the baseline for transect placement, treating the band between the two polygons as the zone where the two threshold rules disagree - and the area to test which rule better represents the population's actual extent.
 For each patch, we identified the smaller polygon's outer edge using native raster boundary detection (4-connected neighbours), generating candidate transects along the four cardinal directions from each edge cell.
 Transects began 50m inside this edge, extended outward across the disagreement band until clearing the larger (spec_sens-rule) polygon's boundary by a further 15m, and were capped at 150m total length, so that each transect crosses both threshold boundaries and directly tests which rule better matches the field-observed edge of the population.
@@ -272,20 +304,19 @@ Hold-out scores of iteration 1 models fit with random CV at a fixed presence:abs
 This variance was attributed to three possible sources: (1) the identity of the pseudo-absence draw, (2) the train–test partition (which presences fall in the test versus the training fold), and (3) genuine differences in model performance.
 To separate the first two sources, we introduced two spatial cross-validation strategies.
 Because both strategies constrain splits spatially, we hypothesised that they would reduce variation in hold-out scores.
-Leave-multiple-populations-out (LMPO) CV targets prediction of habitat for population discovery, whereas spatial-mapping CV targets prediction of known occupied habitat (Appendix 3).
+Leave-multiple-populations-out (LMPO) CV targets prediction of habitat for population discovery, whereas spatial-mapping CV targets prediction of known occupied habitat (Box 1; Appendix 3).
 Both strategies allow the train–test split and the presences in each CV fold to be held fixed across replicates while only the pseudo-absence draw varies, isolating source (1).
 To address source (2), the outer train–test split and CV-fold composition were instead allowed to vary, with ten replicates per pseudo-absence ratio for each spatial CV strategy.
 To test source (3), we regressed ground-truth nAP on hold-out nAP, with a fixed effect for CV strategy, using models from the iteration 1 random CV and the replicates from (2).
 
 We report three complementary metrics: the Boyce index, ROC-AUC, and normalised average precision (nAP) [@flach2015precision].
-The Boyce index measures how well predictions rank presences against background, but, being rank-based, it is insensitive to monotonic rescaling and ignores the magnitude of predictions [@hirzel2006evaluating].
+The Boyce index is rank-based, so it is insensitive to monotonic rescaling [@hirzel2006evaluating].
 ROC-AUC measures discrimination; it is insensitive to prevalence but can be inflated by where background points are placed, regardless of how many there are [@fawcett2006introduction; @lobo2008auc; @jimenezvalverde2012insights].
-nAP = (AP $-$ $\pi$)/(1 $-$ $\pi$), where AP is average precision and $\pi$ is prevalence, rescales PR-AUC, which measures the ability to identify the positive class, so that it can be compared across prevalences [@davis2006relationship; @saito2015precision; @sofaer2019area; @allouche2006assessing].
+nAP rescales PR-AUC so that it can be compared across prevalences (Box 1) [@davis2006relationship; @saito2015precision; @sofaer2019area; @allouche2006assessing].
 
 To characterise model bias, we report the Cox calibration intercept and slope [@cox1958two; @steyerberg2014towards].
-The Cox intercept measures overall bias: unbiased models have values near zero, models that over-predict have negative values, and models that under-predict have positive values.
-The Cox slope measures how well predictions are scaled: a well-scaled model has a value near one, overconfident models (predictions too extreme) have values below one, and underconfident models have values above one.
-To reduce miscalibration, predictions within the AOA were recalibrated using Platt scaling [*CITE*].
+The Cox intercept measures overall bias, and the Cox slope how well predictions are scaled (Box 1).
+To reduce miscalibration, predictions within the AOA were recalibrated using Platt scaling [@platt1999probabilistic; @niculescu2005predicting].
 Platt scaling was applied only within the AOA because the calibrator is fit to in-sample data and is unreliable under extrapolation.
 Cox statistics are reported uncalibrated for model hold-outs and after calibration for predictions within the AOA.
 
@@ -587,13 +618,16 @@ mae <- function(model, col) sprintf('%.1f', cm_tab[[col]][cm_tab$Model == model]
 pct_gain <- function(model, col, ref = 'Arithmetic mean')
   round(100 * (1 - cm_tab[[col]][cm_tab$Model == model] / cm_tab[[col]][cm_tab$Model == ref]))
 ih_rng <- sprintf('%.1f', range(cm_tab$IH_all, na.rm = TRUE))
+## min--max MAE across the models of one cm_groups Group
+grp_rng <- function(group, col) sprintf('%.1f', range(cm_tab[[col]][cm_tab$Group == group], na.rm = TRUE))
 ```
 
-Using the uncalibrated iteration 1 suitability surfaces, density models performed similarly at high elevation: MAE across all plots ranged from r ih_rng[1] to r ih_rng[2] plants per quadrat, and the null median (r mae('Median', 'IH_all')) was as accurate as any fitted model.
+Using the uncalibrated iteration 1 suitability surfaces, density models performed similarly at high elevation: MAE across all plots ranged from `r ih_rng[1]` to `r ih_rng[2]` plants per quadrat, and the null median (`r mae('Median', 'IH_all')`) was as accurate as any fitted model.
 At low elevation, gradient-boosted trees gave the clearest gains for prediction within the sampled range: XGBoost Tweedie under spatial CV reduced MAE to `r mae('XGB Tweedie (Spatial CV)', 'IL_all')` from the null mean's `r mae('Arithmetic mean', 'IL_all')` (`r pct_gain('XGB Tweedie (Spatial CV)', 'IL_all')`% lower).
-These gains came from unoccupied plots: on occupied plots the spatial-CV XGBoost model was less accurate than the null mean (`r mae('XGB Tweedie (Spatial CV)', 'IL_occ'`) vs `r mae('Arithmetic mean', 'IL_occ')`), and no model clearly beat the null (IDW `r mae('IDW (inverse-square)', 'IL_occ')`; XGBoost Tweedie `r mae('XGB Tweedie', 'IL_occ'))`.
+These gains came from unoccupied plots: on occupied plots the spatial-CV XGBoost model was less accurate than the null mean (`r mae('XGB Tweedie (Spatial CV)', 'IL_occ')` vs `r mae('Arithmetic mean', 'IL_occ')`), and no model clearly beat the null (IDW `r mae('IDW (inverse-square)', 'IL_occ')`; XGBoost Tweedie `r mae('XGB Tweedie', 'IL_occ')`).
 Among the Bayesian hierarchical models, the hurdle negative binomial, which models zero and non-zero counts separately, was competitive on occupied high-elevation plots (`r mae('Hurdle NegBinomial', 'IH_occ')` vs `r mae('Arithmetic mean', 'IH_occ')`), and the negative binomial on all high-elevation plots (`r mae('NegBinomial', 'IH_all')` vs `r mae('Arithmetic mean', 'IH_all')`); both were less accurate than the null at low elevation (`r mae('Hurdle NegBinomial', 'IL_all')` and `r mae('NegBinomial', 'IL_all')` vs `r mae('Arithmetic mean', 'IL_all')`).
-In extrapolation (Antero), the outcome depended on which plots were scored. Across all plots, gradient-boosted trees had the lowest errors (`r grp_rng('Gradient-boosted trees', 'EL_all')[1]`--`r grp_rng('Gradient-boosted trees', 'EL_all')[2]` vs `r mae('Arithmetic mean', 'EL_all')` for the null mean), but on occupied plots the null mean (`r mae('Arithmetic mean', 'EL_occ')`) and the suitability-only GLM (`r mae('GLM Poisson ~ suitability', 'EL_occ')`) outperformed every gradient-boosted model (`r grp_rng('Gradient-boosted trees', 'EL_occ')[1]`--`r grp_rng('Gradient-boosted trees', 'EL_occ')[2])` and interpolator. 
+In extrapolation (Antero), the outcome depended on which plots were scored. 
+Across all plots, gradient-boosted trees had the lowest errors (`r grp_rng('Gradient-boosted trees', 'EL_all')[1]`--`r grp_rng('Gradient-boosted trees', 'EL_all')[2]` vs `r mae('Arithmetic mean', 'EL_all')` for the null mean), but on occupied plots the null mean (`r mae('Arithmetic mean', 'EL_occ')`) and the suitability-only GLM (`r mae('GLM Poisson ~ suitability', 'EL_occ')`) outperformed every gradient-boosted model (`r grp_rng('Gradient-boosted trees', 'EL_occ')[1]`--`r grp_rng('Gradient-boosted trees', 'EL_occ')[2]`) and interpolator. 
 Extrapolated census estimates for occupied habitat may therefore best rely on simple summaries of observed counts.
 
 ```{r}
@@ -785,8 +819,7 @@ Holding the train--test split and CV-fold presences fixed and varying only the p
 In contrast, allowing the outer train--test split to vary (ten partitions per configuration at 1 arc-second, under both spatial strategies) increased the median within-cell standard deviations to `r f3(vdec$part_nAP)`, `r f3(vdec$part_roc)`, and `r f3(vdec$part_slope)`, respectively.
 Across the `r vdec$n_ratio_cells` configurations present under both designs, variation in nAP due to the partition exceeded that due to the pseudo-absence draw by a median factor of `r sprintf('%.1f', vdec$ratio_nAP)` (range `r sprintf('%.1f', vdec$ratio_lo)`--`r sprintf('%.1f', vdec$ratio_hi)`), and the partition alone accounted for `r round(100 * vdec$part_frac_rand^2)`% of the nAP variance observed under random cross-validation, where every source varies at once (median SD `r f3(vdec$rand_nAP)`).
 In our models, uncertainty in hold-out diagnostics was therefore driven far more by the train--test partition than by pseudo-absence selection.
-This insensitivity concerns the identity of pseudo-absences at a fixed count; their number (the presence:absence ratio) remained a large source of variation (Fig. X).
-This result also applies only to a background pool drawn predominantly far from presences ($\sim$30 km median [SOURCE?]).
+This insensitivity concerns the identity of pseudo-absences at a fixed count; their number (the presence:absence ratio) remained a large source of variation.
 
 ```{r OOS to GT Regression, echo=FALSE}
 ## Does holdout (out-of-sample) performance translate to on-the-ground accuracy?
@@ -900,7 +933,7 @@ Be sure to mention --
     a) Relate bias of RF to this.
 2) Field area was selected to best represent amount of field sampling time available to crews, which often must travel considerable distances day of sampling to reach populations.
     a) However, area is one of the best characterised alpine ecosystems globally due to its proximity to the Rocky Mountain Biological Laboratory.
-3) While very high-resolution spatial data are becoming increasingly available, they may not be required for assessment of many species' niches, and existing standard of YADA YADA for naturserve is still valuable.
+3) [Drafted in 4.3] Very high-resolution data are not required for range-wide status assessment (coarse predictors suffice), but they pay off for directing surveys among nearby candidate sites.
 4) Every approach generates estimates of statistical uncertainty, albeit some (infinitesimal jackknife) are highly time intensive.
 
 
@@ -909,20 +942,20 @@ Be sure to mention --
 Hold-out diagnostics overstated field performance under every cross-validation design, and spatial partitioning did not remove this optimism.
 Nor did hold-out scores do much to rank models: hold-out nAP explained only a small share of the variation in field nAP, and hold-out ROC-AUC and calibration explained almost none.
 Field discrimination and calibration depended instead on where a prediction was made.
-Because the train--test partition, rather than the pseudo-absence draw, dominated the variance of hold-out nAP, a single hold-out score ranks models noisily [CITE].
+Because the train--test partition, rather than the pseudo-absence draw, dominated the variance of hold-out nAP, a single hold-out score ranks models noisily [@kohavi1995study].
 Model families are better compared across repeated partitions, and on their known strengths and weaknesses, than on small differences in one score.
 
 ### 4.2 Where the models help
 
 The models discriminated least well near known occurrences.
-Within roughly one dispersal distance of an occupied site, occupancy is probably set by microsite conditions and colonisation history that 30--90 m predictors do not resolve [CITE].
+Within roughly one dispersal distance of an occupied site, occupancy is probably set by microsite conditions and colonisation history that 30--90 m predictors do not resolve [@lembrechts2019incorporating; @zellweger2019advances; @mccune2016species].
 The models were therefore most useful as landscape-scale decision aids, directing crews among candidate areas, rather than for predicting which plot near a known population is occupied.
 
 Outside the area of applicability, the models were worse than uninformative: under every design they ranked unoccupied plots above occupied ones.
 <!-- TODO: report outside-AOA field ROC-AUC (~0.31) / nAP (~-0.09) in Results before relying on it here. -->
 Preventing SDMs from extrapolating beyond their training data has long been a concern [@thuiller2004effects].
 An AOA built from presence data alone covered only a fraction of an already small study area, yet it marked where the models failed.
-[*iNaturalist: populations reported outside the modelled niche; random forests hold predictions constant beyond the range of their training data [CITE], so...*]
+[*iNaturalist: populations reported outside the modelled niche; random forests hold predictions constant beyond the range of their training data [@meyer2021predicting], so...*]
 These field-verified presences, in predictor space the models scored as unsuitable, separate two tasks that SDMs are routinely asked to perform but which biased data force into a trade-off: mapping the known, occupied niche and characterising the fundamental niche [@thuiller2004effects; @jimenezvalverde2012insights; @leeyaw2022biology].
 Evidence for this trade-off usually comes from virtual species; here field data show it directly, distinguishing a biased model from an inadequate one.
 An AOA mask should therefore accompany any SDM used to direct survey effort.
@@ -931,9 +964,13 @@ An AOA mask should therefore accompany any SDM used to direct survey effort.
 
 Under both spatial designs, field performance near known occurrences declined steadily from 1/3 to 1 to 3 arc-second predictors.
 Under random cross-validation this ordering broke down: the 1 arc-second models did worse than the 3 arc-second models.
-One explanation is that random partitions reward fine-grained predictors that fit spatial autocorrelation rather than habitat [CITE]; we did not test this directly.
+One explanation is that random partitions reward fine-grained predictors that fit spatial autocorrelation rather than habitat [@roberts2017cross; @ploton2020spatial]; we did not test this directly.
 The resolution gradient may nonetheless serve as a practical check on a cross-validation design, because a clean finer-is-better ordering suggests that the partition controlled autocorrelation.
-<!-- TODO: note 3 (very high-res data may not be required) conflicts with 4.3; narrow it, e.g. coarse data adequate for range-wide status assessment, fine grain for directing surveys. -->
+
+Whether fine-grained predictors are worth their cost therefore depends on the task.
+All three resolutions discriminated better than prevalence near known occurrences, so 3 arc-second predictors, which are widely available, may be adequate for range-wide questions such as estimating extent of occurrence or prioritising regions for status assessment.
+The gains from 1/3 arc-second predictors appeared where the models were used to direct crews among nearby candidate sites, and that is the task for which very-high-resolution data are worth acquiring.
+<!-- TODO: confirm with Results 3.2 that 3 arc-second exceeds prevalence under the spatial designs, not only overall; tie 'range-wide' to a concrete NatureServe/IUCN use and cite (e.g. faber2012natureserve). -->
 <!-- TODO: finding 5 (calibration by CV design) on hold pending ground-truth check. Old claim: spatial mapping best calibrated in field (>270 m Cox slope ~1.03 vs classic 0.68, LMPO 1.24).
      Audit 2026-12-16 (iter1a trees, raw): field slopes >270 m are 0.30 (SM), 0.51 (random), 0.33 (LMPO), all overconfident; slopes near 1 appear only in the field-tuned median models (pa-ratio-median-models-GT.csv), which is circular.
      Finding 6 (field-optimal PA ratio ~1:30) dropped. -->
