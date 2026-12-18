@@ -37,7 +37,13 @@ fits <- tibble::tribble(
   '1-3arc-abundB-highelev',               'results/count_models',                      NA_character_,                             '1-3arc-Iteration1-PA1:1DO:0-Seed1021-Pr.tif',
   ## phase B, Platt
   '1-3arc-abundB-iter1a-lowelev',         'results/count_models_iter1a',               'Results_random_iter1a_high_pa',           '1-3arc-Iteration1-PA1:18DO:0-Seed5003-Pr.tif',
-  '1-3arc-abundB-iter1a-highelev',        'results/count_models_iter1a',               'Results_random_iter1a_high_pa',           '1-3arc-Iteration1-PA1:18DO:0-Seed5003-Pr.tif'
+  '1-3arc-abundB-iter1a-highelev',        'results/count_models_iter1a',               'Results_random_iter1a_high_pa',           '1-3arc-Iteration1-PA1:18DO:0-Seed5003-Pr.tif',
+  ## raw rf_model Pr (same seed, same rf model, Platt NOT applied) - isolates
+  ## whether the Platt gain comes from the calibration itself vs the underlying
+  ## model + PA ratio + seed combination.
+  'Iter1a-classic-13arc-rawPr',           'results/count_models_iter1a',               'Results_random_iter1a_high_pa_rawPr',     '1-3arc-Iteration1-PA1:18DO:0-Seed5003-Pr.tif',
+  '1-3arc-abundB-iter1a-rawPr-lowelev',   'results/count_models_iter1a',               'Results_random_iter1a_high_pa_rawPr',     '1-3arc-Iteration1-PA1:18DO:0-Seed5003-Pr.tif',
+  '1-3arc-abundB-iter1a-rawPr-highelev',  'results/count_models_iter1a',               'Results_random_iter1a_high_pa_rawPr',     '1-3arc-Iteration1-PA1:18DO:0-Seed5003-Pr.tif'
 )
 
 ## AOA tif sibling of a PR tif - `-AOA-test.tif` for iter_1a fits, `-AOA.tif` for

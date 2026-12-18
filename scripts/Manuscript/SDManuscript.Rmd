@@ -864,37 +864,42 @@ rm(oos_m, gt_m, reg_df, oosgt, ci, int_p, results_txt, vd, sd_cell, n_seed, cell
 ### 3.6.3 The effect of different presences in train and test splits on model evaluation
 
 
-### 3.6.4 Density models on calibrated suitability surfaces
-
-<!-- TODO (3.6.4): the 'raw' and 'Platt' density fits sit on DIFFERENT suitability
-     models (raw = 1-3arc PA1:1 Seed1021; Platt = Results_random_iter1a_high_pa
-     PA1:18 Seed5003; see `fits` in First_modelling/aggregate_density_by_domain.R),
-     so calibration is confounded with the SDM change. Re-run the density stack on the
-     uncalibrated Seed5003 surface, swap it in as the 'raw' comparison, then restore a
-     causal heading (e.g. 'Calibrated suitability surfaces improve density models').
-     Also: high-elevation n differs (88 raw vs 87 Platt, one plot leaves the AOA) -
-     score both on the shared plots. -->
+### 3.6.4 Density models on the refined suitability surface
 
 ```{r Density Platt Comparison}
-## Interpolation-domain MAE per elevation phase, raw vs Platt suitability surface.
+## Interpolation-domain MAE per elevation phase, three surfaces for the Phase B density stack:
+##   baseline : 1-3arc Iter1 PA1:1 Seed1021 (the original Phase A rf, with Platt)
+##   rawPr    : 1-3arc Iter1 PA1:18 Seed5003 (refined iter1a rf, Platt STRIPPED) - ablation
+##   platt    : 1-3arc Iter1 PA1:18 Seed5003 (refined iter1a rf, Platt-calibrated)
+## Gain metrics: (baseline -> platt) is the full refinement + Platt effect; (baseline ->
+## rawPr) is the refinement alone; (rawPr -> platt) isolates Platt. High-elev n differs
+## (88 baseline, 87 rawPr/platt - one plot leaves the iter1a AOA) so the baseline mean is
+## read off its own n-88 fit and the comparison uses means over the ML rungs rather than
+## a paired difference on identical plots.
 dbd <- read_csv(file.path(PROJ_ROOT, 'results', 'count_models_iter1a', 'tables', 'density_by_domain.csv'),
                 show_col_types = FALSE) |>
   filter(domain == 'Interpolation', grepl('abundB', bn)) |>
   mutate(phase   = if_else(grepl('lowelev', bn), 'low', 'high'),
-         surface = if_else(grepl('iter1a', bn), 'platt', 'raw'),
+         surface = case_when(grepl('rawPr', bn) ~ 'rawPr',
+                             grepl('iter1a', bn) ~ 'platt',
+                             TRUE ~ 'baseline'),
          ml      = grepl('XGB|XBG|LGBM', Model))
-dbd_gain <- dbd |> filter(ml) |>
-  select(phase, surface, Model, MAE) |>
-  pivot_wider(names_from = surface, values_from = MAE) |>
-  group_by(phase) |> summarise(pct = round(100 * mean(1 - platt / raw)), .groups = 'drop')
+dbd_wide <- dbd |> filter(ml) |> select(phase, surface, Model, MAE) |>
+  pivot_wider(names_from = surface, values_from = MAE)
+dbd_gain <- dbd_wide |> group_by(phase) |>
+  summarise(pct_platt = round(100 * mean(1 - platt / baseline)),
+            pct_rawPr = round(100 * mean(1 - rawPr / baseline)),
+            pct_platt_over_rawPr = round(100 * mean(1 - platt / rawPr), 1),
+            .groups = 'drop')
 dbd_best <- dbd |> group_by(phase, surface) |> slice_min(MAE, n = 1, with_ties = FALSE) |> ungroup()
 dbd_b <- function(p, s) sprintf('%.1f', dbd_best$MAE[dbd_best$phase == p & dbd_best$surface == s])
-dbd_g <- function(p) dbd_gain$pct[dbd_gain$phase == p]
-dbd_n <- function(p) unique(dbd$n[dbd$phase == p & dbd$surface == 'platt'])
+dbd_g <- function(p, which) dbd_gain[[which]][dbd_gain$phase == p]
+dbd_n <- function(p, s = 'platt') unique(dbd$n[dbd$phase == p & dbd$surface == s])
 ```
 
-Refitting the density models on the Platt-calibrated iteration 1a suitability surface (Section 2.8) reduced mean absolute error on test plots within the AOA by an average of `r dbd_g('low')`% across the gradient-boosted models at low elevation (Cochetopa Dome, *n* = `r dbd_n('low')`) and `r dbd_g('high')`% at high elevation (*n* = `r dbd_n('high')`).
-The best model at each elevation improved from `r dbd_b('low', 'raw')` to `r dbd_b('low', 'platt')` plants per 3 $\times$ 3 m quadrat (low) and from `r dbd_b('high', 'raw')` to `r dbd_b('high', 'platt')` (high).
+Refitting the density models on the refined iteration 1a suitability surface (PA ratio 1:18, re-selected pseudo-absence draw; Section 2.8) reduced mean absolute error on test plots within the AOA by an average of `r dbd_g('low', 'pct_platt')`% across the gradient-boosted models at low elevation (Cochetopa Dome, *n* = `r dbd_n('low')`) and `r dbd_g('high', 'pct_platt')`% at high elevation (*n* = `r dbd_n('high')`) relative to the original single-draw PA 1:1 iteration-1 rf used in density Phase A (*n* = `r dbd_n('high', 'baseline')` at high elevation; one plot leaves the iteration-1a AOA).
+The best model at each elevation improved from `r dbd_b('low', 'baseline')` to `r dbd_b('low', 'platt')` plants per 3 $\times$ 3 m quadrat (low) and from `r dbd_b('high', 'baseline')` to `r dbd_b('high', 'platt')` (high).
+A same-seed ablation that stripped the Platt calibration from the refined rf probability recovered essentially the full gain (`r dbd_g('low', 'pct_rawPr')`% low, `r dbd_g('high', 'pct_rawPr')`% high; Platt vs uncalibrated at the same seed: `r dbd_g('low', 'pct_platt_over_rawPr')`% / `r dbd_g('high', 'pct_platt_over_rawPr')`%), indicating the improvement is attributable to the pseudo-absence refinement rather than to the Platt correction itself --- expected, since tree-based density learners are invariant to monotone transforms of the PR covariate.
 Models that do not use suitability (null, IDW, kriging, and kNN) were unchanged.
 
 ```{r}
