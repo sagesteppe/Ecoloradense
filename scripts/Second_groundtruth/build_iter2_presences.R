@@ -5,6 +5,7 @@
 ## + 2026 opportunistic ground-truth points (96)
 ## + 2026 transect points (13)
 ## + 5 corrected Antero coordinates supplied by iNat observers (2026-12-19)
+## + 28 records from the Dec 2026 iNaturalist pull (3 reviewed out)
 ## - the 9 flagged bad geocodes identified in flag_bad_geocodes_2026.R
 ##   (incl. 2 shifted Antero records replaced by the observer coordinates)
 ##

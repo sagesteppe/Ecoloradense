@@ -83,6 +83,22 @@ inat_users <- read.csv(file.path(p2proj, 'data', 'collections', 'iNaturalistObse
 inat_users_pts <- make_pts('inat-user-coords-2026', as.character(inat_users$Year_Observed), 'Antero',
                            st_geometry(inat_users))
 
+## 6. Fresh iNaturalist pull (Dec 2026; observations since the June 2024 pull). All
+## research grade. Three records are dropped by id after review:
+##   226355235 - obscured coords; true location is in ParkCounty_Coordinates_from_inat_users.csv (step 5)
+##   231902438 - obscured coords; true location already held from the observer
+##   234683867 - 719 m positional accuracy, in a virtually inaccessible spot
+## Near-duplicates of existing presences are kept on purpose: downstream thinning handles them.
+inat_pull_drop <- c(226355235, 231902438, 234683867)
+inat_pull <- read.csv(file.path(p2proj, 'data', 'collections', 'iNaturalistObservations_coloradense',
+                                'observations-834639.csv')) |>
+  dplyr::filter(!id %in% inat_pull_drop, !is.na(latitude), !is.na(longitude)) |>
+  st_as_sf(coords = c('longitude', 'latitude'), crs = 4326) |>
+  st_transform(32613)
+stopifnot('obscured iNat coordinates slipped through' = !any(as.logical(inat_pull$coordinates_obscured)))
+inat_pull_pts <- make_pts('inat-2026-pull', as.character(inat_pull$observed_on),
+                          paste0('inat-', inat_pull$id), st_geometry(inat_pull))
+
 ## occurrences_coloradense/occurrences.shp (the raw herbarium/iNat compilation, used
 ## elsewhere as `known_occ`) is deliberately NOT included here: 100 of its 125 points are
 ## exact (0m) duplicates of an iter1 presence, and the other 21 are old (1951-2012),
@@ -91,7 +107,7 @@ inat_users_pts <- make_pts('inat-user-coords-2026', as.character(inat_users$Year
 ## header re: "16 herbarium records removed due to low geolocation quality"). Neither
 ## adds anything trustworthy for drawing population/spatial-block boundaries.
 
-all_presences <- dplyr::bind_rows(iter1_pts, opp_2026_pts, visited_pts, transect_pts, inat_users_pts)
+all_presences <- dplyr::bind_rows(iter1_pts, opp_2026_pts, visited_pts, transect_pts, inat_users_pts, inat_pull_pts)
 
 message(sprintf('%d total presence points collated:', nrow(all_presences)))
 print(table(all_presences$source))
