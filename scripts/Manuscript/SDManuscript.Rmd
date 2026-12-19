@@ -1001,7 +1001,7 @@ All authors read, revised and approved the final manuscript.
 Hannah Lovell, and Phoebe Roberts, are thanked for assistance with field work in 2026.
 Julia R. Benkendorf is thanked for editorial services.
 Rick Williams, Rosemary Smith, and John Powers, are thanked for uploading many iNaturalist observations that were used in modelling. 
-Scott F. Smith, and Matt Langemeier, are thanked for iNaturalist observations that greatly extended the niche of *E. coloradense*.
+Scott F. Smith, Matt Langemeier, and Robert Lagier, are thanked for iNaturalist observations that greatly extended the niche of *E. coloradense*.
 Savanna Smith is thanked for verifying the placement of an undocumented population in the Gothic area.
 Claude from Anthropic is acknowledged for writing code for iter1a and onwards experiments. 
 

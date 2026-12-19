@@ -13,7 +13,7 @@ suppressPackageStartupMessages({
   library(purrr)
 })
 
-p2proj <- '/media/steppe/hdd/EriogonumColoradenseTaxonomy'
+p2proj <- Find(dir.exists, c('/media/steppe/hdd/EriogonumColoradenseTaxonomy', '~/Documents/Ecoloradense'))
 
 ## rep()s source/date/site to nrow(geom) rather than relying on st_sf() recycling, which
 ## errors instead of recycling a length-1 attribute against a 0-row geometry set (the
@@ -73,6 +73,16 @@ transect_pres <- purrr::map_dfr(c('transects_known', 'transects_other'), functio
 transect_pts <- make_pts('2026-transect', NA_character_, paste0(transect_pres$layer, '-patch', transect_pres$patch_ID),
                           st_geometry(transect_pres))
 
+## 5. Corrected Antero-area (Park County) coordinates supplied directly by iNaturalist
+## observers (received 2026-12-19). These replace the two public Antero records flagged as
+## shifted in PublicPresenceRecordsToRemoveBasedOn2026GroundTruth.csv (removed in step 1).
+inat_users <- read.csv(file.path(p2proj, 'data', 'collections', 'iNaturalistObservations_coloradense',
+                                 'ParkCounty_Coordinates_from_inat_users.csv')) |>
+  st_as_sf(coords = c('Long', 'Lat'), crs = 4326) |>
+  st_transform(32613)
+inat_users_pts <- make_pts('inat-user-coords-2026', as.character(inat_users$Year_Observed), 'Antero',
+                           st_geometry(inat_users))
+
 ## occurrences_coloradense/occurrences.shp (the raw herbarium/iNat compilation, used
 ## elsewhere as `known_occ`) is deliberately NOT included here: 100 of its 125 points are
 ## exact (0m) duplicates of an iter1 presence, and the other 21 are old (1951-2012),
@@ -81,7 +91,7 @@ transect_pts <- make_pts('2026-transect', NA_character_, paste0(transect_pres$la
 ## header re: "16 herbarium records removed due to low geolocation quality"). Neither
 ## adds anything trustworthy for drawing population/spatial-block boundaries.
 
-all_presences <- dplyr::bind_rows(iter1_pts, opp_2026_pts, visited_pts, transect_pts)
+all_presences <- dplyr::bind_rows(iter1_pts, opp_2026_pts, visited_pts, transect_pts, inat_users_pts)
 
 message(sprintf('%d total presence points collated:', nrow(all_presences)))
 print(table(all_presences$source))

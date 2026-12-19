@@ -1,10 +1,12 @@
 ## Build 3m-presence-iter2.gpkg from the collated presences file.
 ##
 ## The 2026 iteration ("iter2") of presences is defined as:
-##   iter1 field-verified presences (346)
+##   iter1 field-verified presences
 ## + 2026 opportunistic ground-truth points (96)
 ## + 2026 transect points (13)
-## - the 7 flagged bad geocodes identified in flag_bad_geocodes_2026.R
+## + 5 corrected Antero coordinates supplied by iNat observers (2026-12-19)
+## - the 9 flagged bad geocodes identified in flag_bad_geocodes_2026.R
+##   (incl. 2 shifted Antero records replaced by the observer coordinates)
 ##
 ## data/Data4modelling/all_presences_collated.gpkg already satisfies this: the
 ## collate step dropped the flagged rows (nearest flagged point is >180 m from
