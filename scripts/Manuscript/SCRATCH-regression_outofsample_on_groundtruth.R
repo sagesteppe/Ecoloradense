@@ -16,7 +16,7 @@ gt_metrics <- read.csv(file.path(PROJ_ROOT, 'results_summary', 'all_fit_2026gt.c
 
 ## nAP = (AP - baseline prevalence) / (1 - baseline). OOS (holdout) baseline = the fit's own
 ## prevalence 1/(1+ratio); GT baseline = the field prevalence of that domain.
-nAP <- function(ap, prev) (ap - prev) / (1 - prev)
+nAP <- function(ap, prev) lsed::nap(ap, prev)
 oos$nAP        <- nAP(oos$pr_auc,        1 / (1 + oos$PAratio))
 gt_metrics$nAP <- nAP(gt_metrics$pr_auc, gt_metrics$prevalence)
 

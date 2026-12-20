@@ -704,7 +704,7 @@ gt_metrics <- read.csv(file.path(PROJ_ROOT, 'results_summary', 'all_fit_2026gt.c
 ## against the (necessarily raw) extrapolation - one row per fit x domain. 
 gt_metrics <- gt_metrics[gt_metrics$calibration == 'calibrated' |
                          gt_metrics$domain == 'Extrapolation', ]
-gt_metrics$nAP <- (gt_metrics$pr_auc - gt_metrics$prevalence) / (1 - gt_metrics$prevalence)
+gt_metrics$nAP <- lsed::nap(gt_metrics$pr_auc, gt_metrics$prevalence)
 gt_metrics$domain <- factor(gt_metrics$domain,
   levels = c('Interp <=270m', 'Interp >270m', 'Extrapolation'),
   labels = c('Interp ≤270 m', 'Interp >270 m', 'Extrapolation'))
@@ -774,7 +774,7 @@ ratioGrid(gt_metrics, holdouts = holdout_cols, xlim = c(1, 50), stars = sel_star
 ## to phase2). ratio_* is the paired partition/PA-draw within-cell SD ratio on
 ## the family x PAratio cells present in both sources at 1arc.
 vd <- read.csv(file.path(PROJ_ROOT, 'results_summary', 'all_fit_metrics.csv'))
-vd$nAP <- (vd$pr_auc - 1/(1 + vd$PAratio)) / (1 - 1/(1 + vd$PAratio))
+vd$nAP <- nAP(vd$pr_auc, vd$PAratio)
 vd <- vd[!(grepl('splittau_phase2', vd$tree) & vd$seed > 6001), ] # 10 partition seeds per cell
 sd_cell  <- function(d) c(nAP = sd(d$nAP), roc = sd(d$roc_auc), slope = sd(d$cox_slope))
 n_seed   <- 3
@@ -827,7 +827,7 @@ set.seed(27)
 oos_m <- read.csv(file.path(PROJ_ROOT, 'results_summary', 'all_fit_metrics.csv'))
 gt_m  <- read.csv(file.path(PROJ_ROOT, 'results_summary', 'all_fit_2026gt.csv'))
 oos_m$oos_nAP <- nAP(oos_m$pr_auc, oos_m$PAratio)  
-gt_m$gt_nAP   <- (gt_m$pr_auc - gt_m$prevalence) / (1 - gt_m$prevalence)
+gt_m$gt_nAP   <- lsed::nap(gt_m$pr_auc, gt_m$prevalence)
 
 reg_df <- merge(
   gt_m[gt_m$calibration == 'raw' & gt_m$domain != 'Extrapolation' &

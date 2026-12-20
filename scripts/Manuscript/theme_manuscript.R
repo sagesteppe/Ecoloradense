@@ -317,10 +317,7 @@ example_surface <- function(bb, res = 0.003, range = c(0, 1), smooth_iter = 8, s
 ## absences at its PA ratio, so a no-skill classifier scores AP = pi = 1 / (1 + ratio). nAP
 ## rescales onto [baseline -> 0, perfect -> 1], stripping out the ratio-driven prevalence
 ## shift that otherwise flatters high ratios. Vectorized; computed inline from the ratio.
-nAP <- function(ap, ratio) {
-  pi <- 1 / (1 + ratio)
-  (ap - pi) / (1 - pi)
-}
+nAP <- function(ap, ratio) lsed::nap(ap, pi = 1 / (1 + ratio))
 
 ## Boxplot per ratio + raw per-replicate points, faceted by holdout method. Reads the
 ## consolidated results_summary/all_fit_metrics.csv (one row per fit). Same box+jitterdodge

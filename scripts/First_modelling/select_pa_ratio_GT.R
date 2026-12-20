@@ -35,7 +35,7 @@ design_cols <- c(
 g <- read.csv(file.path(out_dir, 'all_fit_2026gt.csv'))
 g <- g[g$tree %in% names(design_cols) & g$calibration == CALIB &
        g$domain != 'Extrapolation' & !is.na(g$PAratio) & g$PAratio <= max_ratio, ]
-g$nAP <- (g$pr_auc - g$prevalence) / (1 - g$prevalence)   # field-prevalence baseline
+g$nAP <- lsed::nap(g$pr_auc, g$prevalence)   # field-prevalence baseline
 
 reps <- tibble(
   design = unname(design_cols[g$tree]), resolution = g$resolution, domain = g$domain,

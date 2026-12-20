@@ -46,60 +46,25 @@ decisionCurve <- function(truth, prob, thresholds = seq(0.01, 0.99, by = 0.01), 
 
 #' Cox calibration: intercept and slope of a logistic recalibration model
 #'
-#' @description Regresses holdout truth on the logit of the predicted probabilities
-#' (Cox 1958; see Van Calster et al. 2016 for the modern treatment) to summarize
-#' calibration with two numbers: the \strong{slope}, from
-#' \code{glm(truth ~ qlogis(prob), family = binomial)}, is 1 for perfectly-spread
-#' predictions, <1 if the model is over-confident (probabilities too close to 0/1 for
-#' how discriminating it really is) and >1 if under-confident; the \strong{intercept},
-#' from the same model but with the logit held fixed as an offset (slope forced to 1),
-#' is 0 when predictions are correct on average and captures calibration-in-the-large -
-#' systematic over- or under-prediction of presence - separately from the slope. Both
-#' complement AUC/PR-AUC (which only reward correct rank-ordering, not correct
-#' probability values) and Brier score (a single number that conflates the two).
+#' @description Thin wrapper over lsed::cox_calibration() (see ?lsed::cox_calibration
+#' for the method: slope from glm(truth ~ qlogis(prob)); intercept with the logit as an
+#' offset, solved from its score equation; sandwich SEs when weighted). max_coef = Inf
+#' keeps large estimates from near-separated fits rather than setting them to NA, which
+#' is how all results in this repo were produced. Kept so existing callers still get
+#' the long data.frame below.
 #' @param truth Numeric or factor coding 0 = absence, 1 = presence, for the holdout set.
 #' @param prob Numeric, predicted probability of presence for the same rows as `truth`.
 #' @param weights Optional numeric case weights (see prevalenceWeights()); NULL = equal.
-#' With weights, both fits are weighted and the standard errors are sandwich (robust)
-#' errors, since the model-based ones would treat the weights as replicate counts.
 #' @return A data.frame with two rows (`cox_intercept`, `cox_slope`), columns `metric`,
 #' `estimator`, `estimate`, `std_error`.
 coxCalibration <- function(truth, prob, weights = NULL){
-
-  truth <- as.numeric(as.character(truth))
-  weighted <- !is.null(weights)
-  if(!weighted) weights <- rep(1, length(truth))
-  # clamp away from 0/1 so qlogis() doesn't return +-Inf for a holdout point the
-  # model was (near-)perfectly confident about.
-  prob <- pmin(pmax(prob, 1e-6), 1 - 1e-6)
-  logit_p <- qlogis(prob)
-
-  # quasibinomial: same estimates as binomial, without the non-integer-weights warning
-  slope_fit <- glm(truth ~ logit_p, family = if(weighted) quasibinomial else binomial,
-                   weights = weights)
-
-  # The intercept-only fit with logit_p as an offset is solved directly from its score
-  # equation, sum(w * (truth - plogis(a + logit_p))) = 0, which is monotone in a with a
-  # single root - glm(truth ~ offset(logit_p)) can diverge (still reporting converged)
-  # under near-separation from clamped predictions.
-  intercept <- uniroot(function(a) sum(weights * (truth - plogis(a + logit_p))),
-                       interval = c(-50, 50), tol = 1e-10)$root
-  fitted_p <- plogis(intercept + logit_p)
-  info <- sum(weights * fitted_p * (1 - fitted_p))
-
-  if(weighted){
-    intercept_se <- sqrt(sum((weights * (truth - fitted_p))^2)) / info
-    slope_se <- sqrt(sandwich::sandwich(slope_fit)['logit_p', 'logit_p'])
-  } else {
-    intercept_se <- 1 / sqrt(info)
-    slope_se <- sqrt(vcov(slope_fit)['logit_p', 'logit_p'])
-  }
-
+  cc <- lsed::cox_calibration(truth = truth, prob = prob, weights = weights,
+                              se = TRUE, max_coef = Inf)
   data.frame(
     metric = c('cox_intercept', 'cox_slope'),
     estimator = 'glm',
-    estimate = c(intercept, coef(slope_fit)[['logit_p']]),
-    std_error = c(intercept_se, slope_se)
+    estimate = unname(cc[c('cox_intercept', 'cox_slope')]),
+    std_error = unname(cc[c('cox_intercept_se', 'cox_slope_se')])
   )
 }
 

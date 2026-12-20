@@ -54,8 +54,7 @@ out_dir <- file.path(PROJ_ROOT, 'results_summary')
 ## AP = pi, so nAP rescales onto [baseline -> 0, perfect -> 1]. pi defaults to the fit's own
 ## holdout prevalence 1/(1+ratio); fixed_prevalence overrides it with a landscape value.
 nAP <- function(ap, ratio, prevalence = NA) {
-  pi <- if (is.na(prevalence)) 1 / (1 + ratio) else prevalence
-  (ap - pi) / (1 - pi)
+  lsed::nap(ap, pi = if (is.na(prevalence)) 1 / (1 + ratio) else prevalence)
 }
 
 ## --- 1. per-replicate metrics on test data ----------------------------------------------
