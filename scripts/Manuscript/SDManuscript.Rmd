@@ -198,6 +198,14 @@ Gray-level co-occurrence matrix (GLCM) texture metrics were derived from 2023 NA
 The imagery was first resampled to each model resolution, and texture was then computed with a 5 × 5 cell window. 
 In total, 50 predictor variables were available for the ENMs at all resolutions.
 
+### 2.X | ITERATIVE PROCESS
+
+```{r Iterative Process, out.height='40%'}
+img <- file.path(PROJ_ROOT, 'scripts', 'Manuscript', 'figures', 'fig_workflow_data_models.png')
+if (file.exists(img)) knitr::include_graphics(img, dpi = NA)
+```
+
+
 ### 2.3 | Ground Verification (H1)
 ```{r import iteration 1 data, echo=F}
 bp = file.path(PROJ_ROOT, 'data', 'GroundTruthPts')
@@ -336,32 +344,34 @@ Each was evaluated solely against a held-out subset of the ground-truthed data n
 ## 3.1 | Ground Verification (H1)  // USES ONLY ITER0 and ITER1
 
 ```{r Best Model Groundtruthing Evaluation}
-## Field-validated Pr-AUC of the best-performing model against the 2026
+## Field-validated nAP of the best-performing model against the 2026
 ## opportunistic ground-truthing points, within 270m of existing occurrences
 ## (produced by Second_groundtruth/digitize_evaluate_2026_groundtruth.R).
-## All three resolutions x iterations 0 and 1; where a resolution has several
-## seeds the best (max PR-AUC) is taken.
+## nAP uses the observed field prevalence (lsed::nap). All three resolutions x
+## iterations 0 and 1; where a resolution has several seeds the best (max nAP)
+## is taken.
 gt2026_270 <- read_csv(file.path(PROJ_ROOT,'results', 'tables', '2026-groundtruth-evaluation-270m.csv'),
-                        show_col_types = FALSE)
+                        show_col_types = FALSE) |>
+  mutate(nAP = lsed::nap(pr_auc, prevalence))
 
 gt_best <- gt2026_270 |>
   group_by(iteration, resolution) |>
-  slice_max(pr_auc, n = 1, with_ties = FALSE) |>
+  slice_max(nAP, n = 1, with_ties = FALSE) |>
   ungroup()
 gt_i1 <- filter(gt_best, iteration == 1)
 gt_i0 <- filter(gt_best, iteration == 0)
-gt_pr <- function(d, res) sprintf('%.2f', d$pr_auc[d$resolution == res])
-gt_rng <- function(d) sprintf('%.2f', range(d$pr_auc))
+gt_nap <- function(d, res) sprintf('%.2f', d$nAP[d$resolution == res])
+gt_rng <- function(d) sprintf('%.2f', range(d$nAP))
 gt_n    <- gt2026_270$n[1]
 gt_prev <- sprintf('%.2f', gt2026_270$prevalence[1])
 ```
 
-Within 270 m of known occurrences (n = `r gt_n` points, prevalence `r gt_prev`), iteration 1 models had PR-AUCs of `r gt_pr(gt_i1, '1/3 arc-second')` (1/3 arc-second), `r gt_pr(gt_i1, '1 arc-second')` (1 arc-second), and `r gt_pr(gt_i1, '3 arc-second')` (3 arc-second), all exceeded prevalence (the no-skill baseline) and improved on the iteration 0 models (`r gt_rng(gt_i0)[1]`--`r gt_rng(gt_i0)[2]`).
-PR-AUC varied by `r sprintf('%.2f', diff(range(gt_i1$pr_auc)))` across resolutions at iteration 1. 
+Within 270 m of known occurrences (n = `r gt_n` points, prevalence `r gt_prev`), iteration 1 models had nAPs of `r gt_nap(gt_i1, '1/3 arc-second')` (1/3 arc-second), `r gt_nap(gt_i1, '1 arc-second')` (1 arc-second), and `r gt_nap(gt_i1, '3 arc-second')` (3 arc-second).
+All were above zero (no skill) and above the iteration 0 models (`r gt_rng(gt_i0)[1]`--`r gt_rng(gt_i0)[2]`).
+nAP varied by `r sprintf('%.2f', diff(range(gt_i1$nAP)))` across resolutions at iteration 1.
 The 3 arc-second scores are likely inflated: where a presence and an absence fell in the same cell, the cell was scored as a presence, removing the absences closest to presences from evaluation.
-UPDATE TO USE NAP HERE FROM LSED
 
-```{r Held50-out vs Field-validated Pr-AUC Placeholder, out.width='100%', fig.width=8, fig.height=4.5}
+```{r Held-out vs Field-validated nAP Placeholder, out.width='100%', fig.width=8, fig.height=4.5}
 
 ## phase HO, 'Publically Available Points'
 ## phase H1, 'Initial Survey'
@@ -369,12 +379,13 @@ UPDATE TO USE NAP HERE FROM LSED
 ## phase H2, 'Field Verified'
 
 ## PLACEHOLDER: synthetic data previewing the layout for held-out vs.
-## field-validated Pr-AUC of the single best model per resolution, split
+## field-validated nAP of the single best model per resolution, split
 ## into the two ground-verification phases: H0 (fit on pre-existing
 ## occurrence records only) and H1 (refit after incorporating the first
 ## round of ground-truthing). Swap the synthetic tibble below for the real
 ## one, with the same Resolution/Phase/Heldout/Field columns, once
-## field-validated Pr-AUC is computed for both phases.
+## field-validated nAP is computed for both phases. Held-out nAP uses the
+## hold-out convention nAP(pr_auc, PAratio); field nAP the observed prevalence.
 res_levels <- c('3 arc-second', '1 arc-second', '1/3 arc-second')  # coarse (bottom) -> fine (top)
 
 heldout_field_mock <- tibble(
@@ -383,11 +394,11 @@ heldout_field_mock <- tibble(
   Heldout    = c(0.79, 0.83,  0.84, 0.87,  0.76, 0.79),
   Field      = c(0.55, 0.71,  0.62, 0.80,  0.48, 0.62)
 ) |>
-  pivot_longer(c(Heldout, Field), names_to = 'Set', values_to = 'PrAUC') |>
+  pivot_longer(c(Heldout, Field), names_to = 'Set', values_to = 'nAP') |>
   mutate(Set = factor(Set, levels = c('Heldout', 'Field'), labels = c('Held-out', 'Field-validated')),
          y_num = as.numeric(Resolution) + ifelse(Phase == 'H0', -0.125, 0.125))
 
-ggplot(heldout_field_mock, aes(y = y_num, x = PrAUC, color = Phase, group = interaction(Resolution, Phase))) +
+ggplot(heldout_field_mock, aes(y = y_num, x = nAP, color = Phase, group = interaction(Resolution, Phase))) +
   geom_line(linewidth = 0.6) +
   geom_point(aes(shape = Set), size = 3, stroke = 1.1) +
   scale_shape_manual(values = c('Held-out' = 1, 'Field-validated' = 16)) +
@@ -395,8 +406,8 @@ ggplot(heldout_field_mock, aes(y = y_num, x = PrAUC, color = Phase, group = inte
   scale_x_continuous(limits = c(0, 1)) +
   scale_y_continuous(breaks = seq_along(res_levels), labels = res_levels,
                       limits = c(0.5, length(res_levels) + 0.5)) +
-  labs(x = 'Area under the precision-recall curve', y = NULL, shape = NULL, color = 'Phase',
-       title = '(mock) H1 - Held-out vs. field-validated Pr-AUC, median model per resolution') +
+  labs(x = 'Normalised average precision (nAP)', y = NULL, shape = NULL, color = 'Phase',
+       title = '(mock) H1 - Held-out vs. field-validated nAP, best model per resolution') +
   theme_manuscript()
 ```
 
@@ -406,10 +417,9 @@ ggplot(heldout_field_mock, aes(y = y_num, x = PrAUC, color = Phase, group = inte
 
 ```
 
-The 1/3 arc-second model (n = obs plot, n = obs opportunistic) has a PR-AUC of, 1 arc ... , 3 arc.
-If 'removing' the points not compared in the 3arc model the 1 arc PR-AUC becomes, and removing the points not compared in the 1 and 3 arc second models the 1-3 arc model has THIS pr-auc.
+The 1/3 arc-second model (n = obs plot, n = obs opportunistic) has an nAP of, 1 arc ... , 3 arc.
+If 'removing' the points not compared in the 3arc model the 1 arc nAP becomes, and removing the points not compared in the 1 and 3 arc second models the 1-3 arc model has THIS nAP.
 Across both modelling runs, the (non-)spatial CV model diagnostics were more like the ground truthed data.
-UPDATE TO USE NAP HERE FROM LSED
 
 ```{r PA-ratio Sensitivity, out.width='100%', fig.width=10, fig.height=4.2}
 res_labels <- c(`10` = '1/3 arc-second (~8m)', `30` = '1 arc-second (~24m)', `90` = '3 arc-second (~72m)')
@@ -432,7 +442,8 @@ paratio <- bind_rows(
   mutate(
     Resolution = factor(Resolution, levels = names(res_labels), labels = res_labels),
     Split = factor(Split, levels = c('Spatial', 'Classic')),
-    ratio_label = factor(round(ratio, 2))
+    ratio_label = factor(round(ratio, 2)),
+    nAP = nAP(metric, ratio)  # search metric is hold-out pr_auc; prevalence 1/(1+ratio)
   ) |>
     filter(ratio <= 4)
 
@@ -445,7 +456,7 @@ size_labels <- tibble(
   )
 )
 
-ggplot(paratio, aes(x = ratio_label, y = metric, color = Split, fill = Split, shape = Split)) +
+ggplot(paratio, aes(x = ratio_label, y = nAP, color = Split, fill = Split, shape = Split)) +
   geom_boxplot(aes(group = interaction(ratio_label, Split)),
                position = position_dodge2(width = 0.7, preserve = 'single'),
                alpha = 0.25, outlier.shape = NA, linewidth = 0.4) +
@@ -456,7 +467,7 @@ ggplot(paratio, aes(x = ratio_label, y = metric, color = Split, fill = Split, sh
   scale_color_split() +
   scale_fill_split() +
   scale_shape_split() +
-  labs(x = 'Presence:Absence Ratio', y = 'Pr-AUC', color = 'Train/test split', fill = 'Train/test split', shape = 'Train/test split') +
+  labs(x = 'Presence:Absence Ratio', y = 'nAP', color = 'Train/test split', fill = 'Train/test split', shape = 'Train/test split') +
   theme_manuscript()
 ```
 
