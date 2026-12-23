@@ -2,7 +2,7 @@
 ## test split, SEPARATELY per interpolation domain (<=270 m and >270 m). Mirrors
 ## select_pa_ratio.R exactly - same equal-weight composite of 4 metrics (nAP, ROC-AUC, Cox
 ## slope, Cox intercept, two-sided Cox distances), same min-max normalization within group, and
-## the same 5% rule - but the "group" now also includes `domain`, so each design x resolution
+## the same 2.5% rule - but the "group" now also includes `domain`, so each design x resolution
 ## picks a ratio per domain. This asks: if we had tuned the PA ratio on the field data itself,
 ## which ratio would each design choose, and does it match the holdout-chosen ratio?
 ##
@@ -21,7 +21,7 @@ out_dir   <- file.path(PROJ_ROOT, 'results_summary')
 
 ## --- parameters (match select_pa_ratio.R) -----------------------------------------------
 max_ratio <- 50
-rel_tol   <- 0.05                       # smallest ratio within 5% of the best mean composite
+rel_tol   <- 0.025                      # smallest ratio within 2.5% of the best mean composite (matches select_pa_ratio.R)
 CALIB     <- 'calibrated'               # 'raw' (comparable to holdout) or 'calibrated'
 weights   <- c(nAP = 1, roc = 1, slope = 1, intercept = 1)
 targets   <- c(nAP = 1, roc = 1, slope = 1, intercept = 0)
@@ -69,7 +69,7 @@ per_ratio <- reps |> group_by(across(all_of(c(grp, 'ratio')))) |>
             cox_slope_med = median(cox_slope, na.rm = TRUE),
             cox_int_med = median(cox_intercept, na.rm = TRUE), .groups = 'drop')
 
-## --- 3. selection: 5% rule (smallest ratio within rel_tol of the best mean composite) ----
+## --- 3. selection: 2.5% rule (smallest ratio within rel_tol of the best mean composite) ----
 select_ratio <- function(d){
   best <- d[which.min(d$composite_mean), ]
   within_tol <- filter(d, composite_mean <= best$composite_mean * (1 + rel_tol))
@@ -104,7 +104,7 @@ cmp <- selection |>
   arrange(domain, design, resolution)
 
 options(width = 200)
-message(sprintf('\n=== PA ratio chosen on FIELD GT (%s, 5%% rule), per domain, vs holdout ===', CALIB))
+message(sprintf('\n=== PA ratio chosen on FIELD GT (%s, 2.5%% rule), per domain, vs holdout ===', CALIB))
 cmp |> as.data.frame() |> print(digits = 3, row.names = FALSE)
 message('\n=== GT median models at the GT-chosen ratio ===')
 print(as.data.frame(median_model), digits = 3, row.names = FALSE)

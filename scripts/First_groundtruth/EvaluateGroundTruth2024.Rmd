@@ -68,7 +68,13 @@ st_write(subset_pts(x = hist_occ_data, res = 90, root = rt, mode = 'Presence'),
 ```
 
 This is the combination of historic records and the ground truthed data for 2024. 
-Note that a record from 2024 always overwrites a historic record if they are found in the same cell. 
+Note that a record from 2024 always overwrites a historic record if they are found in the same cell.
+
+<!-- BUG (flagged 2026-12-22): subset_pts() in groundtruth_functions.R does not do this. Where a
+revisit found no plants (historic presence + 2024 absence in one cell) BOTH records are dropped,
+leaving either nothing or an all-NA row at random (no seed). 3m-presence-iter1.gpkg: 16 such
+cells, 9 NA rows, 7 vanished. Historic-only cells with >= 2 records (iter0 at 10/30/90 m) are
+dropped the same way. See the BUG note above select_rec() in groundtruth_functions.R. -->
 
 ```{r iteration 1}
 hist_occ_data <- st_read(

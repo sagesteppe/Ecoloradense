@@ -1,0 +1,652 @@
+---
+title: "Using ecological niche modelling for population mapping and census sizes estimations of a rare plant"
+author: |
+  Reed Clark Benkendorf$^{1,2}$, Jeremie B. Fant$^{1,2}$, Sophie Taddeo$^{3}$  
+  $^{1}$ Chicago Botanic Garden, Glencoe, Illinois 60022, USA  
+  $^{2}$ Plant Biology and Conservation, Northwestern University, Evanston, Illinois 60208, USA  
+  $^{3}$ Department of Environmental and Ocean Sciences, University of California San Diego, San Diego, California 92110, USA  
+abstract: |
+  \noindent
+  Aim)  Species distribution models (SDMs) are rarely field verified at landscape scales, and it remains unclear how accurately their predictions, especially at fine spatial resolutions, reflect reality, or can guide the detection of new populations and sub-populations of rare plants. Further, their ability to extend beyond habitat classification to support estimates of population census size is unknown. We tested whether SDMs built at different resolutions, combined with distance-based sampling and density modelling, can achieve both.
+  Location) South-central Rocky Mountains, Colorado, U.S.A.
+  Methods)  We compiled occurrence records for Eriogonum coloradense, a geographically narrow endemic, from regional herbaria and iNaturalist, and built random forest ENMs at three spatial resolutions (3, 1, and 1/3 arc-second). Before evaluating any model, we ground-truthed the raw occurrence dataset itself and conducted preliminary surveys to estimate what a dedicated survey team would document. We then tested model predictions using a spatially balanced, adaptive occupancy-based sampling design, classifying newly discovered sites as extensions of known populations, new sub-populations, or new populations based on their Euclidean and least-cost distance from existing occurrences. Plant density was modelled using both Bayesian and five machine-learning approaches (XGBoost, light gradient boosting) under spatial and non-spatial cross-validation and combined with modelled population boundaries to estimate census size.
+  Results)
+  Main Conclusions)
+keywords: ["spatial data science", "land management", "conservation", "rare plants", "landscape ecology"]
+orcid: |
+  Reed Benkendorf https://orcid.org/0000-0003-3110-6687  
+  Jeremie Fant https://orcid.org/0000-0001-9276-1111  
+  Sophie Taddeo https://orcid.org/0000-0002-7789-1417  
+output: 
+#  word_document: default
+  bookdown::pdf_document2:
+    latex_engine: xelatex
+    toc: false
+    number_sections: false
+    fig_caption: true
+csl: "../../citations/chicago-author-date.csl"
+bibliography: "../../citations/citations.bib"
+link-citations: true
+always_allow_html: true
+header-includes:
+  - \usepackage{endfloat}
+  - \usepackage{setspace}
+  - \doublespacing
+  - \usepackage{lineno}
+  - \linenumbers
+  - \makeatletter
+  - |
+    \renewcommand{\@maketitle}{%
+      \newpage
+      \null
+      \vskip 2em%
+      \begin{center}%
+      \let \footnote \thanks
+        {\LARGE \@title \par}%
+        \vskip 1.5em%
+        {\large
+          \lineskip .5em%
+          \begin{minipage}{0.95\textwidth}
+            \centering
+            \@author
+          \end{minipage}\par}%
+        \vskip 1em%
+        {\large \@date}%
+      \end{center}%
+      \par
+      \vskip 1.5em}
+  - \makeatother
+  - \usepackage{tcolorbox}
+  - \tcbuselibrary{breakable}
+---
+
+```{r global-options, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, comment = "")
+options(
+  warn                   = -1,     # mute R warnings globally
+  readr.show_col_types   = FALSE,  # no read_csv/read_tsv column-spec messages
+  readr.show_progress    = FALSE,  # no reader progress bars
+  dplyr.summarise.inform = FALSE   # no summarise() regrouping notes
+)
+```
+
+```{r setup, include=FALSE}
+set.seed(27)
+## Resolve every data/results/figure path from the project root, so chunks run
+## regardless of the working directory. Hardcoded for this machine for now.
+PROJ_ROOT <- '/home/sagesteppe/Documents/Ecoloradense'
+```
+
+```{r Required Libraries, message=F, warning=F, results='hide'}
+library(tidyverse)
+library(bookdown)
+library(knitr)
+library(kableExtra)
+library(patchwork)
+library(sf)
+# packages for analysis
+library(caret) # general data partitioning
+library(pROC)
+
+source(file.path(PROJ_ROOT, 'scripts', 'Manuscript', 'theme_manuscript.R'))
+source(file.path(PROJ_ROOT, 'scripts', 'Manuscript', 'manuscript_function_helpers.R'))
+```
+
+<!-- PORTING KEY: "src L###" = line numbers in SDManuscript.Rmd as of commit 321079c. -->
+
+# 1 | Introduction
+
+<!-- src L95-141. Rewrite: census/boundary paragraph (L128-134) goes; objectives (L141) re-stated to match the four sections below. Fix 270--470 m -> 270--450 m. -->
+
+# 2 | Methods
+
+<!-- Box 1 glossary: src L145-174 (ported below). The 'Thresholds' block (sensitivity/specificity) only served Population Boundaries: drop unless reused. -->
+```{=latex}
+\begin{tcolorbox}[title={Box 1 | Glossary}, breakable, colback=white,
+  colframe=black!60, fonttitle=\bfseries]
+\singlespacing\small
+
+\textbf{Evaluating predictions}
+\begin{description}
+\item[PR-AUC] Area under the precision--recall curve. Precision is the share of predicted presences that are real; recall is the share of real presences that are predicted. Its no-skill baseline equals prevalence, so raw values cannot be compared between data sets with different prevalence; we therefore report nAP.
+\item[nAP] Normalised average precision, (AP $-$ $\pi$)/(1 $-$ $\pi$), where AP is average precision (a step-wise estimate of PR-AUC) and $\pi$ is prevalence. Zero is no skill, one is perfect, and negative values are worse than random.
+\item[Boyce index] Measures whether presences become more concentrated, relative to what chance would give, as predicted suitability rises. It ranges from $-1$ to 1, with 0 random. Being rank-based, it ignores the magnitude of predictions.
+\item[Cox intercept] Measures overall bias in predicted probabilities. Unbiased models have values near zero; models that over-predict have negative values, and models that under-predict positive values.
+\item[Cox slope] Measures how well predicted probabilities are scaled. A well-scaled model has a value near one; overconfident models (predictions too extreme) fall below one, and underconfident models above it.
+\item[Platt scaling] Recalibration that fits a logistic regression of observed presence and absence on a model's raw scores, then uses it to convert scores to probabilities. It changes calibration but not the ranking of predictions, so it leaves ROC-AUC, nAP and the Boyce index unchanged.
+\end{description}
+
+\textbf{Extrapolation and cross-validation}
+\begin{description}
+\item[AOA] Area of applicability: the areas whose predictor values resemble those of the training data closely enough that cross-validated error should hold. Predictions outside it are extrapolations. Here it was built from presences only.
+\item[Spatial cross-validation] Cross-validation in which training and test data are separated in space rather than at random, so that test points cannot be predicted simply from near-identical neighbours in the training data.
+\item[LMPO] Leave-multiple-populations-out cross-validation. Presences within 500 m of one another are grouped into populations, and each fold withholds whole populations. It tests prediction of populations the model has never seen, i.e. population discovery.
+\item[Spatial mapping] Cross-validation in which populations are divided among folds, so test points come from populations that are also represented in training. It tests prediction of gaps within known occupied habitat.
+\end{description}
+
+\textbf{Thresholds}
+\begin{description}
+\item[Sensitivity] The true-positive rate: the proportion of observed presences predicted as present at a given threshold.
+\item[Specificity] The true-negative rate: the proportion of observed absences predicted as absent at a given threshold.
+\end{description}
+\end{tcolorbox}
+```
+
+### 2.1 | Study Species & System
+
+<!-- CHECK (2.1):
+1) [@NATURESERVE] is a placeholder key - needs a bib entry (NatureServe Explorer record for E. coloradense). The bib has faber2012natureserve, but that is the ranking methodology, not the species record.
+2) "22 documented populations" - confirm the count still holds after the 2026 survey (new populations at > 450 m?). If it changes, state the pre-study count here and report additions in Results.
+3) The 270 / 450 m thresholds are kept: they define the prediction domains (2.4) and classify 2026 detections. They are NOT used to delimit population boundaries or census sizes (that goal is dropped).
+-->
+
+*Eriogonum coloradense* Small (Polygonaceae) is a synoecious, mat-forming perennial herb endemic to the south-central Rocky Mountains of Colorado, U.S.A.
+Its known range spans five counties and includes 22 documented populations, which occur across a wide span of elevations (2700--3900 m a.s.l.), slopes, aspects, soil types, and habitats, from high-elevation sagebrush steppe through subalpine grasslands to alpine slopes.
+It is ranked G3/S3 by NatureServe and listed as a Tier 2 species in Colorado Parks and Wildlife's State Wildlife Action Plan [@anderson2004eriogonum; @NATURESERVE].
+
+*E. coloradense* is pollinated largely by solitary bees, flies, and butterflies, which generally forage within 1 km [@gathmann2002foraging; @zurbuchen2010maximum].
+Because rugged terrain likely limits movement between sites, we tentatively treat occurrences more than 450 m (five 90 m cells) from a known population as distinct populations, and those 270--450 m away as sub-populations.
+
+### 2.2 | Data Acquisition
+
+<!-- CHECK (2.2):
+1) Counts verified against scripts/Geodata_prep/AssessEriogonumColoradenseObservations.R:
+   iNat 80 -> 50 (positional accuracy <= 10 m); SoRo 131 -> 90 with coordinates -> 75 after review (15 removed;
+   the removal list holds 16 IDs only because RMBL004279 / RMBL0004279 is a typo duplicate);
+   combined 125 -> 110 after 15 duplicates (same date and geometry) removed.
+2) iter0n now reads 3m-presence-iter0.gpkg (110 = all cleaned records, before thinning). The old text read the 10m file (107).
+3) Hard-coded counts could become inline r from the cleaning script outputs if those are saved.
+4) "[TYPE]" placeholder for the 3 and 1 arc-second DEM product remains.
+-->
+
+```{r iter0 records}
+iter0n = sf::st_layers(file.path(PROJ_ROOT,'data', 'Data4modelling', '3m-presence-iter0.gpkg'))$features
+```
+
+Occurrence records were downloaded from iNaturalist (80 records) and the Consortium of Southern Rocky Mountain Herbaria (131 records) [@inaturalist2024ecolo; @soro2024].
+iNaturalist records with a positional accuracy coarser than 10 m or not reported (30 records), and herbarium records without coordinates (41 records), were removed.
+After manual review, a further 15 herbarium records were removed because their coordinates were imprecise or inconsistent with the specimen label's locality and could not be corrected.
+Finally, 15 duplicate records -- those sharing a collection date and coordinates -- were removed, leaving `r iter0n` presence records.
+
+Digital elevation models (DEMs) at 3 and 1 arc-second resolution [TYPE], and 1/3 arc-second products from the USGS 3D Elevation Program (3DEP), were clipped to the analytical domain: the bounding rectangle of all known populations, buffered by 16 km (10 mi).
+From these, we derived most geomorphometric variables with WhiteboxTools [@wu2022whitebox], and heat load and diurnal anisotropic heat indices with spatialEco [@evans2025spatialeco].
+Vegetation cover was represented by three continuous cover classes (forest, shrub, and herbaceous), each formed by the corresponding classes of the consensus land-cover dataset [@tuanmu2014global].
+
+ClimateNA [@wang2016locally] was used to downscale gridMET data [@abatzoglou2013development] to 3 arc-second resolution; these surfaces were then bilinearly interpolated to 1 and 1/3 arc-second.
+Gray-level co-occurrence matrix (GLCM) texture metrics were derived from 2023 NAIP aerial imagery [@usda2023naip] with the glcm R package [@zvoleff2020glcm].
+The imagery was first resampled to each model resolution, and texture was then computed with a 5 × 5 cell window.
+In total, 50 predictor variables were available for the ENMs at all resolutions.
+
+### 2.3 | Iterative Process
+
+```{r workflow, out.width='100%', fig.cap='Data sources and modelling iterations. Solid arrows: data used to train a model; dashed arrows: data used only for evaluation; dotted arrows: earlier data or models that guided where the next survey sampled. Iteration 1a was fit to the same data as iteration 1 and differs only in its methods. Public records sharing a raster cell with a 2024 survey record were dropped in favour of the field record.The 2026 ground-truth data were used only to evaluate iterations 0, 1, and 1a (for clarity, only the arrow to iteration 1a is drawn), and were added to the training data of iteration 2, which was evaluated on spatial cross-validation hold-outs. Counts are the total records available before thinning.'}
+img <- file.path(PROJ_ROOT, 'scripts', 'Manuscript', 'figures', 'fig_workflow_data_models.png')
+if (file.exists(img)) knitr::include_graphics(img, dpi = NA)
+```
+
+<!-- FIGURE (2026-12-22): box label kept as "Cleaning 1, 2024"; the 16 absences lost to the subset_pts bug are reported only in the 2.4 Methods sentence (decided: no caption note).
+     The 110 -> 88 drop is the 22 public records replaced by 2024 revisit records (6 relocated, 16 not found).
+     Optional: draw dashed 2026 -> iteration 0 and 1 arrows instead of the caption's "only the arrow to iteration 1a is drawn". -->
+
+The study proceeded through four modelling iterations, each defined by the data used to fit it and the methods applied (Fig. \@ref(fig:workflow)).
+Iterations 0, 1, and 2 each added data: publicly available occurrence records (iteration 0), the first field survey in 2024 (iteration 1), and the second field survey in 2026 (iteration 2).
+Iteration 1a only focused on refining methods.
+Each field season was guided by the available data and models. 
+The 2024 survey was guided by the field crew's interpretation of the public records, and the 2026 survey by iteration 1 predictions together with opportunistic sampling.
+Because none of iterations 0, 1, or 1a were trained on the 2026 data, these data serve as an independent test of all three. 
+
+#### 2.3.1 | Iteration 0: Publicly Available Records
+
+<!-- TODO (2026-12-20, revised): 1/3 arc-second models read the 3m-*.gpkg presence files at EVERY iteration, not only iter0 (Modelling_iter0.Rmd L95, Modelling.Rmd L94, Modelling_partitionerCV.R L53; no 10m-presence-iter1.gpkg exists). So refitting iter0 alone would make it inconsistent with iter1/1a. DECIDED: state in Methods (2.4) that 1/3-arc data were thinned at 3 m; no refit.
+     BUG, groundtruth_functions.R L186 & L193 (flag note above select_rec): `length(unique(x$Type)==2)` should be `length(unique(x$Type)) == 2`. As written it is always TRUE, so every multi-record cell is filtered to Current. Cells end up with 0 rows when (a) they hold >=2 Historic records and no Current record, or (b) they hold a Historic presence and a 2024 absence (a revisit where the plant was not found; the presence-only filter then empties it). A 0-row cell is then dropped or written as an all-NA row at random (sample(1:0, 1), p = 0.5, no seed). Empty rows per file: iter0 90m 8, 30m 4, 10m 1, 3m 0; iter1 90m 9, 30m 7, 3m 9; iter2 3m 0.
+     3m-presence-iter1 (verified 2026-12-22): the 22 public records missing from it (110 -> 88) all sit on 2024 revisit plots (<= 0.72 m). 6 were relocated (2024 presence kept, as intended). 16 were not found: those cells lost BOTH the public presence and the 2024 absence (9 NA rows, 7 vanished). So lost cells are NOT public-record presences only - 16 field absences were lost too.
+     DONE: iter0n chunk (Section 2.2) now reads 3m-presence-iter0.gpkg (110), matching the figure's "before thinning" count. -->
+
+Iteration 0 was fit on the public records described in Section 2.2 (`r iter0n` presences).
+No field-collected absences were available, so pseudo-absences were generated as described in Section 2.4.
+These models represent what can be produced without fieldwork, and form the baseline against which later iterations are compared.
+
+<!-- TODO (2026-12-22) ITERATION 0a - NEW RUN: refit the iteration 0 data (public records only, 3m-presence-iter0 etc.) under the spatial-mapping design, with the iteration 1a/2 methods (extended gDist pseudo-absence pool, Platt, 2.5% rule).
+     Purpose: iterations 0a, 1a and 2 then share one CV design, so the change between them reflects the data, not the swap from random to spatial-mapping CV. Iteration 0 fed no field design or later model, so refitting it changes nothing downstream.
+     DECIDED (2026-12-22): every cell uses 5 train/test partitions (replicates = distinct spatial-mapping splits, as iter2). The 3-seed *_iter1a_high_pa runs (one fixed partition, PA draw only) are NOT used here.
+     RUNS:
+       1) Iteration 0a: spatial mapping, 5 partitions, PA 1:1-1:50, all 3 resolutions.
+       2) Iteration 1a: spatial mapping, 5 partitions, PA 1:1-1:50, 1/3 and 3 arc.
+       3) Iteration 1a, 1 arc: reuse Results_spatialmapping_splittau_phase2 seeds 5101-5501 for 1:1-1:30. Ratios 1:35-1:50 in that tree were run on DIFFERENT partitions (seeds 6101-6901), so re-run 1:35-1:50 on seeds 5101-5501 (4 ratios x 5 = 20 fits).
+       4) Iteration 2: 5 partitions, under way.
+     Still to decide: Methods placement - a short 2.3.x "Iteration 0a", or one line in 2.3.5 ("the iteration 0 data were also refit under these methods"); add it to Fig. 1. -->
+
+#### 2.3.2 | Field Survey (2024)
+
+```{r import iteration 1 data, echo=F}
+bp = file.path(PROJ_ROOT, 'data', 'GroundTruthPts')
+iter1_f_draw_pts = bind_rows(
+  sf::st_read(file.path(bp, 'Iteration1.shp'), quiet = T),
+  sf::st_read(file.path(bp, 'Iteration1-Coechotopa.shp'), quiet = T) |>mutate(Trail = 'Coechotopa')
+  )
+
+n_iter1_f_draw_pts = nrow(iter1_f_draw_pts)
+n_trails = nrow(distinct(sf::st_drop_geometry(iter1_f_draw_pts), Trail))
+
+iter1_gt = sf::st_read(file.path(PROJ_ROOT,'data', 'GroundTruthing', 'Iteration1Pts.shp'), quiet = TRUE) |>
+  sf::st_drop_geometry() |>
+  drop_na('Lctn_bb')
+
+n_trails_visited = nrow(distinct(iter1_gt, Lctn_bb))
+
+# computer-drawn plots visited: random plots (r) and public-record revisits (p)
+plots_random  = filter(iter1_gt, str_detect(Site, '^[rR]'))
+plots_revisit = filter(iter1_gt, str_detect(Site, '^[pP]'))
+
+# opportunistic data collection
+iter1_gt = filter(iter1_gt, is.na(Site) | ! str_detect(Site, 'r|p'))
+opportunistic_absences = iter1_gt |> filter(Presenc == 0) |> nrow()
+opportunistic_presences = iter1_gt |> filter(Presenc > 0) |> nrow()
+n_comp_based_abs <- nrow(
+  read.csv(
+    file.path(PROJ_ROOT,'data', 'GroundTruthing', 'ComputerAbs.csv')
+    )
+  ) # manually entered to computer absences
+```
+
+The first field survey was carried out from June to September 2024.
+Because *E. coloradense* had not recently been the subject of targeted surveys, this round was not guided by models: it sampled along the trails leading to the public records, to establish what a field botanist would find unaided and to verify the public records themselves.
+
+All public records were candidates for revisits, and the `r n_trails` trails leading to them were mapped as sample areas.
+Each trail was buffered by 45 m on either side; within these buffers, 551 random points were drawn and thinned to a minimum spacing of 90 m, leaving `r n_iter1_f_draw_pts` random plots.
+<!-- CHECK: n_trails_visited counts distinct Lctn_bb values (16), carried over from the old text. Confirm Lctn_bb labels trails, not locations. Also "was occupied" below is singular because the count is 1. -->
+Of these trails, `r n_trails_visited` were visited, allowing `r nrow(plots_random)` random plots to be assessed, of which `r sum(plots_random$Presenc > 0)` was occupied.
+
+At each public record visited, plants were searched for as close as possible to the recorded coordinates; records with no plants within ca. 50 m were scored as not relocated.
+Of the `r nrow(plots_revisit)` public records revisited, `r sum(plots_revisit$Presenc > 0)` were relocated.
+The 16 records that were not relocated, and the 6 relocated at their recorded coordinates, were superseded by the 2024 record, leaving 88 public records for iteration 1 (Fig. \@ref(fig:workflow)); the remaining 13 were relocated a short distance from their recorded coordinates, and both the public and the 2024 record were retained.
+<!-- VERIFIED 2026-12-22 (Iteration1Pts p-sites vs occurrences.shp): 35 revisits = 16 not found (all at the recorded coordinates) + 6 found at the coordinates (< 1 m) + 13 found elsewhere. 110 - 16 - 6 = 88. -->
+
+During fieldwork, additional presences of *E. coloradense* were recorded opportunistically to describe the spread of each population: quadrats were placed quasi-randomly, accounting for local abundance, ca. 30--50 m from the previous quadrat until the surveyor had left the population (n = `r opportunistic_presences`).
+In the field, absences were also placed subjectively in areas that appeared suitable or were near *E. coloradense* individuals (n = `r opportunistic_absences`).
+Further absences, in areas known to lie outside the populations, were later digitised from aerial imagery (n = `r n_comp_based_abs`).
+All field plots, both random and opportunistic, were 3 × 3 m quadrats; in each occupied quadrat, individuals were counted in three life stages: mature, juvenile, and seedling.
+
+```{r}
+rm(plots_random, plots_revisit, opportunistic_presences, opportunistic_absences, n_comp_based_abs, iter1_gt, iter1_f_draw_pts, n_iter1_f_draw_pts, bp)
+```
+
+#### 2.3.3 | Iteration 1
+
+Iteration 1 was fit to the public records together with the 2024 survey data, adding field-collected presences and absences.
+Field records were combined with the public records, and where both fell in the same raster cell the field record was retained (Section 2.4).
+Predictions from iteration 1 guided where the 2026 survey sampled.
+
+#### 2.3.4 | Field Survey (2026)
+
+```{r import 2026 survey data, echo=F}
+gt26_f  <- file.path(PROJ_ROOT, 'data', 'GroundTruthPts', 'ground_truth_median-VISITED.gpkg')
+visited <- function(l) sf::st_read(gt26_f, layer = l, quiet = TRUE) |>
+  sf::st_drop_geometry() |>
+  filter(if_any(c(Prsnc_M, Prsnc_J, Prsnc_S), ~ !is.na(.))) |>
+  mutate(occ = rowSums(across(c(Prsnc_M, Prsnc_J, Prsnc_S)), na.rm = TRUE) > 0)
+
+grts_base <- visited('base_pts')
+grts_over <- visited('os_pts')
+tr26      <- bind_rows(visited('transects_known'), visited('transects_other'))
+opp26     <- read.csv(file.path(PROJ_ROOT, 'data', 'GroundTruthing', '2026_groundtruth_points.csv')) |>
+  mutate(P = suppressWarnings(as.numeric(Plants))) |>
+  filter(!is.na(P))
+# 9 flagged = 7 flagged in the field + 2 Antero records replaced by observer-corrected coordinates (2.3.6)
+n_flagged <- nrow(sf::st_read(file.path(PROJ_ROOT, 'data', 'GroundTruthing',
+                                        '2026_flagged_bad_geocodes.gpkg'), quiet = TRUE))
+```
+
+The second field survey was carried out in August and September 2026.
+Sampling combined three components: a spatially balanced design drawn from iteration 1 predictions, transects across the predicted edges of populations, and opportunistic plots.
+
+At the prevalence of a rare plant, a probability sample of the predicted surface is expected to return few occupied sites.
+The spatially balanced design was therefore not intended to estimate occupancy, but to impose a quasi-random sample on the suitability surface, as a safeguard against the two practical alternatives: sampling opportunistically, or visiting the cells of highest predicted suitability, which lie mostly closest to known occurrences.
+
+The sampling frame comprised all cells of the 1/3 arc-second iteration 1 predictions that lay inside its AOA and within one of 27 named site regions that field crews could reach safely.
+Base and oversample sites were drawn with a Generalized Random Tessellation Stratified (GRTS) design [@dumelle2024spsurvey], stratified by region, with a minimum spacing of 30 m.
+Base sites were allocated to regions in proportion to the square root of each region's number of candidate cells, with at least five and at most 60 per region, giving 358 base and 180 oversample sites.
+Within each region, sites were drawn with unequal probability, weighted towards cells of intermediate predicted suitability, where the presence of plants was least certain; cells far from known occurrences, which were underrepresented in the training data; and cells with a large cost-distance anomaly.
+The cost-distance anomaly is the within-region residual of least-cost distance [@vanetten2017gdistance] from occupied habitat regressed on Euclidean distance, and flags cells where moving across the terrain is harder or easier than straight-line distance suggests.
+Of these sites, `r nrow(grts_base)` base and `r nrow(grts_over)` oversample sites were visited.
+
+Transects placed across the predicted edges of populations (Appendix 4) were also walked, and `r nrow(tr26)` stations along them were visited.
+
+Opportunistic plots were placed as in 2024 (Section 2.3.2), giving `r nrow(opp26)` plots across `r n_distinct(opp26$Site)` sites; at Antero, which lies beyond the sampled range, sampling was opportunistic only.
+
+During the survey, `r n_flagged - 2` public records were flagged for poor geolocation and were excluded from iteration 2.
+<!-- VERIFIED 2026-12-22 (2026_flagged_bad_geocodes.gpkg): 9 flags = 7 field-flagged (Virginia Basin x3, White Rock, Earthslide, Cochetopa x2; all very bad geocodes per author) + 2 Antero records. The 2 Antero records are in the ORIGINAL 110 public records (2023-07-21 observations, 0 m match in occurrences.shp and 3m-presence-iter1), so they were used by iterations 0, 1, 1a - not only in the Dec 2026 iNat pull. Their replacement by the 5 observer-corrected records is described in 2.3.6. -->
+<!-- Line 307 is the 2026 counterpart of the 2024 supersession sentence in 2.3.2: in 2026 records were only removed, never superseded. -->
+
+
+```{r}
+rm(gt26_f, visited)
+```
+
+#### 2.3.5 | Iteration 1a: Refined Modelling
+
+Iteration 1a was fit to the same public and field records as iteration 1, and differed only in its methods.
+It was developed after the 2026 survey, but those data were used only to evaluate it, never to fit or select models.
+
+During ground-truthing it became clear that ENMs serve two distinct purposes: mapping known occupied habitat, and mapping suitable habitat more broadly [@pili2025correcting].
+Iteration 1a therefore fit each model under three cross-validation designs: random, spatial mapping, which targets the first purpose, and leave-multiple-populations-out (LMPO), which targets the second (Box 1; Section 2.7).
+The pool of pseudo-absences was also extended with the same environmental-distance method, so that presence:absence ratios from 1:1 to 1:50 could be fit; the iteration 1 pool had limited ratios to about 1:4.
+As before, candidate pseudo-absences in plausibly suitable habitat were removed after manual review.
+
+For each resolution and design, the presence:absence ratio was chosen from the hold-out data alone: the smallest ratio whose composite score, an equally weighted combination of nAP, ROC-AUC, and the distances of the Cox slope and intercept from their ideal values, was within 2.5% of the best.
+Predictions inside the AOA were recalibrated with Platt scaling (Section 2.4), which was adopted as the default from this iteration onwards; it changed only the Cox slope and no other metric, so no improvement in performance is attributed to it.
+
+<!-- Variance motivation (src L311-318: replicate hold-out scores varying by up to 10%; three sources of variance) is kept downstream in 2.7 Model Consistency, not here. -->
+
+<!-- VERIFIED 2026-12-21 from results_summary/all_fit_2026gt.csv (2934 paired raw/calibrated rows, interpolation domains): ROC-AUC and PR-AUC unchanged (median |diff| 0); 1 arc median Cox intercept -0.236 -> -0.264, Cox slope 0.355 -> 0.563.
+     BUG: 26 LMPO models (6 Results_LMPO_iter1a_high_pa, 20 Results_LMPO_splittau_phase2) were given a NEGATIVE Platt slope, which inverts the ranking (calibrated ROC-AUC = 1 - raw). Constrain the Platt slope to >= 0 (fall back to identity) and re-run backfill_platt.R for those models. -->
+
+#### 2.3.6 | Iteration 2
+
+```{r import iteration 2 data, echo=F}
+iter2_p <- sf::st_read(file.path(PROJ_ROOT, 'data', 'Data4modelling', '3m-presence-iter2.gpkg'), quiet = TRUE) |>
+  sf::st_drop_geometry() |> count(source)
+iter2_a <- nrow(sf::st_read(file.path(PROJ_ROOT, 'data', 'Data4modelling', 'field_absences_2024-2026.gpkg'), quiet = TRUE))
+n2 <- \(s) iter2_p$n[iter2_p$source == s]
+```
+
+Iteration 2 was fit to all available data: the public records, both field surveys, and an update of the public records made after the 2026 survey.
+Besides the `r n_flagged - 2` records removed after the 2026 survey (Section 2.3.4), two public records from Antero, used in iterations 0--1a, were replaced by `r n2('inat-user-coords-2026')` records whose coordinates were corrected by their observers, and `r n2('inat-2026-pull')` records were added from a December 2026 download of iNaturalist, after three were removed on review.
+In total, iteration 2 drew on `r sum(iter2_p$n)` presences and `r iter2_a` field absences before thinning.
+
+Iteration 2 used the methods of iteration 1a (Section 2.3.5), with two changes: only the spatial-mapping design was used, with five replicate train--test partitions, and presence:absence ratios were searched only from 1:20 to 1:40 (1:20, 1:25, 1:30, 1:35, and 1:40, the same steps as in iteration 1a), the range containing the ratios selected in iteration 1a.
+The ratio was selected with the same 2.5% rule.
+All records, including the 2026 data, were eligible for the test sets; as no further independent ground truth exists, iteration 2 is evaluated on these hold-out sets alone.
+
+<!-- Confirm the iter1a selected ratios all fall within 1:20-1:40 once the 3.1 tables are built.
+     Iteration 2 models are not yet fit (no Iteration2 outputs under results/); the train-test design is final_sdm/unified_partitioner.qmd. -->
+
+```{r}
+rm(iter2_p, n2)
+```
+
+### 2.4 | Suitable Habitat
+
+<!-- Common ENM workflow at three resolutions: src L252-265. Metrics (Boyce, ROC-AUC, nAP): src L320-323. Cox / Platt: src L325-329; Platt is the default from iter1a, no lift attributed (scaled vs unscaled showed no difference). Prediction domains (AOA x 270 m): src L331-334.
+     DECIDED 2026-12-20: 1/3 arc-second data were thinned at 3 m; the subset_pts bug is mentioned once, here, for iter0 and iter1 together; no refit.
+     NOTE: src L256 says records were thinned "to the distance of a hypotenuse of a cell ... using spThin". The modelling data were not: subset_pts (groundtruth_functions.R L144) keeps one record per raster cell. spThin appears only in the pre-iter0 survey-planning scripts (Iteration0_Survey/, First_groundtruth/FindTrailsForFieldGroundTruthing.Rmd). The draft below replaces L256.
+     DROPPED from src: "Presences whose coordinate uncertainty exceeded the cell size ... were excluded" (not implemented; only the iNat <= 10 m filter exists) and the 1.1x / "subsampled to XX" pseudo-absence sentences (superseded by PA-ratio selection). -->
+
+ENMs were fit at three spatial resolutions: 3 arc-second (~90 × 72 m at 38° N), 1 arc-second (~30 × 24 m), and 1/3 arc-second (~10 × 8 m).
+The same modelling workflow was applied at each resolution.
+Spatial data were processed in R [@rcoreteam2026r] with sf [@pebesma2018sf] and terra [@hijman2026terra], and models were fit within the tidymodels and caret framework [@kuhn2020tidymodels; @kuhn2008caret].
+
+Records were thinned to one per raster cell to avoid pseudo-replicates; where a cell held more than one record, presences were kept over absences and field records over public records, and one was then drawn at random.
+For the 1/3 arc-second models, records were thinned on a 3 m grid rather than at the model resolution.
+Owing to a coding error in the thinning step, cells that held two or more public records and no field record were dropped rather than thinned to one, removing 0--8 cells of public-record presences per resolution from iteration 0.
+The same error removed 16 field absences from iteration 1, at revisited sites where the plant was not relocated.
+
+Models were fit to presences, field absences (from iteration 1 onwards), and pseudo-absences drawn from a pool generated with the environmental-distance method in sdm [@naimi2016sdm]; candidate pseudo-absences in areas that might hold presences were removed after manual review.
+The presence:absence ratio was approximately 1:1 in iterations 0 and 1, and was selected per resolution in later iterations (Sections 2.3.5 and 2.3.6).
+Except where a spatial design was used (Section 2.3.5), 80% of records were used for training and 20% held out for testing, stratified by class.
+
+All ENMs were random forests fit with ranger [@wright2017ranger], with class weights inversely proportional to class frequency; 95% confidence intervals for predictions were estimated with the infinitesimal jackknife [@wager2014confidence].
+Before fitting, Boruta feature selection [@kursa2010boruta] was used to remove uninformative predictors for each model, retaining variables classed as either confirmed or tentative.
+The number of variables tried at each split (mtry) and the minimum node size were tuned with caret [@kuhn2008caret], using folds from k-fold nearest-neighbour distance matching (kNNDM; k = 10) in CAST [@meyer2021predicting] or, under the spatial designs, that design's own folds; final models were grown with 500 trees.
+
+We report three complementary metrics: the Boyce index, ROC-AUC, and normalised average precision (nAP) [@flach2015precision].
+The Boyce index is rank-based, so it is insensitive to monotonic rescaling [@hirzel2006evaluating].
+ROC-AUC measures discrimination; it is insensitive to prevalence but can be inflated by where background points are placed, regardless of how many there are [@fawcett2006introduction; @lobo2008auc; @jimenezvalverde2012insights].
+nAP rescales PR-AUC so that it can be compared across prevalences (Box 1) [@davis2006relationship; @saito2015precision; @sofaer2019area; @allouche2006assessing].
+
+To characterise model bias, we report the Cox calibration intercept and slope [@cox1958two; @steyerberg2014towards].
+The Cox intercept measures overall bias, and the Cox slope how well predictions are scaled (Box 1).
+From iteration 1a onwards, predictions within the AOA were recalibrated using Platt scaling [@platt1999probabilistic; @niculescu2005predicting]; it was applied only within the AOA because the calibrator is fit to in-sample data and is unreliable under extrapolation.
+Cox statistics are reported uncalibrated for model hold-outs and after calibration for predictions within the AOA.
+
+We report performance in three prediction domains, defined by the area of applicability (AOA) and distance to known populations: (1) inside the AOA and within 270 m of a known population, (2) inside the AOA but more than 270 m from one, and (3) outside the AOA (extrapolated niche).
+Domain (1) lies within the AOA and within presumed dispersal distance, so errors there can be attributed to the model.
+Domain (2) lies within the AOA but beyond presumed dispersal distance, so errors there may reflect either model inaccuracy or dispersal limitation.
+Domain (3) covers environments absent from the biased training data (e.g. the Antero region); errors there reflect truncation of the sampled niche rather than a deficiency of the model *per se*.
+
+### 2.5 | Occupancy
+
+<!-- Distance classes: extension (< 270 m), new sub-population (270-450 m), new population (> 450 m). Occupancy ~ Euclidean distance + cost-distance anomaly (E + R). -->
+
+<!-- ON HOLD (2026-12-20; needs the 1/3 arc-second rasters, not available on this machine).
+     Problem: Second_groundtruth/cost_residual_occupancy.R pools the 182 opportunistic plots with the 101 visited GRTS sites (all 0, drawn towards high E and |R|), so E/R effects are confounded with sampling design; a source term would hit quasi-complete separation. E and R are n.s. alone (LRT p = 0.15, 0.08) but strong jointly (p < 0.001 each): a suppression pattern, so report the E-R correlation.
+     Proposed: fit E + R on the opportunistic plots only; report GRTS 0/101 as a count (95% upper bound ~3%); keep the distance-band counts (occupied plots only: 47 / 17 / 25).
+     Draft text (for the proposed version):
+     To test whether the variables used to design the 2026 survey predict where plants were found, occupancy of the 2026 opportunistic plots was modelled by logistic regression on Euclidean distance to the nearest iteration 1 presence (E) and the cost-distance anomaly (R; Section 2.3.4).
+     The contribution of each term was assessed with likelihood-ratio tests, both alone and given the other; because R is defined within each site region, plots outside the named regions (including all of Antero) were excluded.
+     The spatially balanced sites were not included in the model: none were occupied (Section 3.2), so they carry no information about how occupancy changes with E or R.
+     Each occupied plot was classed by its distance from the nearest known occurrence as an extension of a known population (< 270 m), a new sub-population (270--450 m), or a new population (>= 450 m; Section 2.1). -->
+
+### 2.6 | Density
+
+<!-- Model ladder: src L275-277, L285-289. Census scenarios (L279-283) dropped.
+     RE-RUNS REQUIRED (2026-12-21; text below describes the methods AS THEY SHOULD BE, not as currently run):
+     1. AOA tagging. Hold-out plots: density_by_domain.csv (First_modelling/aggregate_density_by_domain.R) tags plots with each fit's -AOA-test.tif (TEST-referenced AOA). Must use the PRESENCE-referenced AOA (Box 1). 2026 plots: the current GT density table (cm_slice, manuscript_function_helpers.R) calls every non-Antero site 'interpolation' - no AOA at all. Presence-based per-point tags come from Second_groundtruth/aoa_gt_point_domain.R -> results/tables/2026-groundtruth-aoa-domain-points.csv (not on this drive; covers 'results' iter1 tree and Results_random_iter1a_high_pa). It uses the ~283-point habitat GT set; join to the 177 density plots on GEOMETRY, not point_id.
+     2. Per-phase refit of the whole ladder. The per-phase table currently mixes Phase B (per-phase: nulls, gradient-boosted trees) with Phase A pooled fits (kriging, IDW, kNN, brms; brms exists pooled only). Refit all per phase. Matters most for brms, ordinary kriging (pooled variogram) and across-population kNN; IDW and within-population kNN are near-identical because the phases are geographically separate.
+     3. Add a 'Zero' null row; report MAE on all plots AND occupied plots only, for every table.
+     4. Twinning verified in code: every production densityModeller() call uses split_method = 'twinning' (r = 5, i.e. 20% test; set.seed(1); depends only on coordinates and counts), so iter1 and iter1a share test plots when input plots match. Cache files not on this drive; confirm with cmp on results/count_models/test_data/twin_indx-1-3arc-abundB-{high,low}elev.txt vs results/count_models_iter1a/test_data/twin_indx-1-3arc-abundB-iter1a-{high,low}elev.txt.
+     5. Iteration 2 density (Phase C: 2024 + 2026 pooled) not yet fit.
+     Facts used below: phase by site (training low = Cochetopa Dome only, 98 plots, 2793-2890 m; 2026 sites cluster 2751-2838 m and 3311-3700 m); occupied medians 60.5 (low) vs 6 (high); exclusions per Census_uncertainty/validate_against_2026_groundtruth.R header. -->
+
+Plant density (plants per 3 × 3 m quadrat) was modelled with a ladder of increasingly complex approaches.
+Because occupied plots at low elevation held roughly ten times as many plants as those at high elevation (median 60.5 vs. 6), every model was fit and scored separately for two elevation phases: low (ca. 2750--2890 m) and high (ca. 3300--3700 m).
+Plots were assigned to a phase by site, so unoccupied plots took the phase of the site in which they lay; in the training data, the low-elevation phase comprised a single population (Cochetopa Dome).
+
+Within each phase, training and test sets were split by data twinning on rescaled coordinates and counts, with one fifth of plots held out for testing [@vakayil2026twinning]; because the split depends only on plot locations and counts, iterations 1 and 1a were tested on the same plots.
+Predictors were selected by recursive feature elimination, and hyperparameters were tuned under both spatial (kNNDM) [@linnenbrink2024knndm] and non-spatial (bootstrap) cross-validation.
+
+The ladder comprised four tiers.
+(1) Null models predicted zero, or the per-phase training mean or median.
+(2) Spatial interpolators and a GLM: ordinary kriging with a fitted variogram [@pebesma2004gstat], inverse-distance weighting (power 2), $k$-nearest-neighbour averaging ($k$ = 5; within populations, or across population means where a population had no training plots), and a Poisson GLM with habitat suitability as its only covariate.
+(3) Bayesian hierarchical models, fit with brms [@burkner2017brms] with negative-binomial and hurdle negative-binomial likelihoods, each with population as a fixed effect and a Gaussian-process spatial term; a Poisson model did not converge and is not reported.
+(4) Gradient-boosted trees: XGBoost with Poisson and Tweedie objectives, and LightGBM with a Poisson objective [@chen2016xgboost; @ke2017lightgbm], each tuned under both cross-validation schemes.
+
+Models were scored by mean absolute error (MAE) on plots inside the AOA of the iteration's suitability model (Box 1), both over all plots and over occupied plots only.
+The all-plot score reflects the practical task, in which occupancy is unknown in advance, but it rewards models that predict low counts wherever plants are rare; the occupied-plot score, and the zero null model, guard against reading that as skill.
+Habitat suitability, the GLM covariate and a candidate predictor for the gradient-boosted trees, was taken from each iteration's selected 1/3 arc-second model.
+Two 2026 sites were excluded from scoring: Earthslide, whose plants were reassigned to *E. lonchophyllum* var. *tristichum*, and Upper Crossing, which was targeted from an incorrectly geocoded record and never held the species.
+
+### 2.7 | Model Consistency
+
+<!-- 1 arc-second only (partition replicates exist only at 1 arc). src L311-318; old Results chunks 'Variance Decomposition' (src L771-825) and 'OOS to GT Regression' (src L835-863).
+     RE-RUNS REQUIRED (2026-12-21; text below is written AS IT SHOULD BE):
+     1. 2.7.2: the PA-draw source (*_iter1a_high_pa spatial-mapping/LMPO trees) is currently pooled over ALL resolutions (cell_sds(pa_trees) has no res filter); restrict to 1arc so all three sources are at one resolution. Keep PAratio <= 30 and 10 partition seeds per cell (drop seeds > 6001).
+     2. 2.7.3: old regression pools stale trees (results_classicsplit etc.; see memory note), includes a resolution term, and keeps ONE random replicate per configuration (slice_sample) on the grounds that "the test set is common". That is TRUE for the *_iter1a_high_pa spatial-mapping/LMPO trees (3 seeds per cell, one fixed partition, only the PA draw varies) but FALSE for Results_random_iter1a_high_pa (10 seeds, each a new random split) and the *_splittau_phase2 trees (10 distinct partitions; spatial mapping has 9-15 per cell - trim to seeds <= 6001), where it discards 9 of 10 real partitions. The *_iter1a_high_pa spatial trees are therefore left out of 2.7.3 (spatial designs come from phase2 instead). Should be: 1arc only; trees Results_random_iter1a_high_pa, Results_spatialmapping_splittau_phase2, Results_LMPO_splittau_phase2; domains 1-2 (no extrapolation); all replicates, with a random intercept per design x PA-ratio cell (lme4); interaction hold-out nAP x design tested by LRT. This is a change from the existing code.
+     3. Fix the negative-Platt-slope LMPO models first (see 2.3.5 comment); 2.7.3 uses raw nAP, so it is unaffected, but any Cox reporting is not.
+     4. split_tau value used for the phase2 trees: not found in scripts (Partitioner.R default 0); fill [TAU] from final_sdm/split_tau_brief.md Phase 1 outcome. -->
+
+#### 2.7.1 | Spatial Cross-Validation Designs
+
+Hold-out scores of iteration 1 models fit with random cross-validation at a fixed presence:absence ratio varied by up to 10% among replicates.
+This variation could arise from three sources: (1) the identity of the pseudo-absence draw, (2) the train--test partition, that is, which presences fall in the test rather than the training set, and (3) genuine differences in model performance.
+The two spatial designs introduced in iteration 1a (Section 2.3.5) allow the first two to be separated.
+Both build the outer train--test split and the inner cross-validation folds from groups of presences rather than single records (Box 1; Appendix 3), so the split can be held fixed while only the pseudo-absence draw varies, or redrawn while the draw is held fixed.
+Spatial mapping assigns parts of each population to different folds and so tests prediction of gaps within known occupied habitat, whereas LMPO withholds whole populations and so tests population discovery.
+All analyses in this section use the 1 arc-second models, the only resolution at which replicate partitions were fit.
+
+#### 2.7.2 | Sources of Hold-out Variance
+
+To isolate the pseudo-absence draw (source 1), the partition and cross-validation folds were held fixed and three models were fit per design and presence:absence ratio, each with a different pseudo-absence draw.
+To isolate the partition (source 2), the pseudo-absence pool was held fixed and ten models were fit per design and ratio, each with a different outer train--test split; replicate splits were obtained by replacing the exact medoid of each cluster in the outer split with a seeded weighted draw near it (looseness $\tau$ = [TAU]), so that each test set differed while remaining environmentally central.
+Random cross-validation, under which every source varies at once, served as the unconstrained baseline.
+For each source, we computed the standard deviation of nAP, ROC-AUC, and the Cox slope among replicates within each design × ratio cell (ratios 1:1--1:30), and summarised it as the median across cells; the two spatial sources were also compared directly as the ratio of their standard deviations within matched cells.
+
+#### 2.7.3 | Hold-out to Ground-Truth Transfer
+
+To test whether hold-out performance predicts performance in the field (source 3), we regressed the nAP of each model on the 2026 ground truth on its hold-out nAP, using all replicates of the random, spatial-mapping, and LMPO designs.
+The model included fixed effects for cross-validation design and prediction domain (domains 1 and 2; Section 2.4) and a random intercept for each design × ratio cell, because replicates within a cell share a configuration; whether the slope differed among designs was tested with a likelihood-ratio test of the hold-out nAP × design interaction.
+Hold-out nAP was computed at the prevalence implied by the presence:absence ratio, and ground-truth nAP at the observed field prevalence of each domain (Box 1).
+
+# 3 | Results
+
+### 3.1 | Suitable Habitat
+
+<!-- DATA (2026-12-22):
+     Iterations 0 and 1: tree results_classicsplit (random 80/20 split, as in 2.4), PA ratio 1:1; 3-13 replicates per cell.
+       This tree, not `results` (kNNDM), is used because (a) it matches iteration 1a's random design, and (b) it is the only iter0/1 tree scored against the 2026 data by prediction domain (all_fit_2026gt.csv).
+     Iteration 1a: Results_random_iter1a_high_pa at the ratio chosen by select_pa_ratio.R (2.5% rule; re-run 2026-12-22 reproduces pa-ratio-selection.csv exactly): 1:18 (1/3 arc), 1:4 (1 arc), 1:18 (3 arc); 10 replicates.
+       Ground truth uses the Platt-calibrated rows (nAP is unaffected by Platt).
+     Iteration 2: not yet fit - column left empty.
+     Hold-out nAP = lsed::nap(pr_auc, 1/(1+PAratio)); ground-truth nAP = lsed::nap(pr_auc, observed prevalence), domain 1 (Interp <=270m).
+     Domains 2-3 -> appendix (TODO). -->
+
+```{r suitable habitat tables}
+fits_ho <- read_csv(file.path(PROJ_ROOT, 'results_summary', 'all_fit_metrics.csv'), show_col_types = FALSE)
+fits_gt <- read_csv(file.path(PROJ_ROOT, 'results_summary', 'all_fit_2026gt.csv'), show_col_types = FALSE)
+pa_sel  <- read_csv(file.path(PROJ_ROOT, 'results_summary', 'pa-ratio-selection.csv'), show_col_types = FALSE) |>
+  filter(design == 'classic') |>
+  select(resolution, chosen_ratio)
+
+res_lab <- c(`1-3arc` = '1/3 arc-second', `1arc` = '1 arc-second', `3arc` = '3 arc-second')
+it_lab  <- c(i0 = 'Iteration 0', i1 = 'Iteration 1', i1a = 'Iteration 1a', i2 = 'Iteration 2')
+
+# iterations 0 & 1: random split at 1:1; iteration 1a: random design at its selected ratio
+pick_models <- function(d) bind_rows(
+  d |>
+    filter(tree == 'results_classicsplit', iteration %in% 0:1, PAratio == 1) |>
+    mutate(it = paste0('i', iteration)),
+  d |>
+    filter(tree == 'Results_random_iter1a_high_pa') |>
+    inner_join(pa_sel, by = 'resolution') |>
+    filter(PAratio == chosen_ratio) |>
+    mutate(it = 'i1a')
+)
+
+ho <- pick_models(fits_ho) |>
+  mutate(nAP = lsed::nap(pr_auc, 1 / (1 + PAratio)))
+
+gt <- fits_gt |>
+  filter(domain == 'Interp <=270m',
+         (calibration == 'raw' & !grepl('iter1a', tree)) | (calibration == 'calibrated' & grepl('iter1a', tree))) |>
+  pick_models() |>
+  mutate(nAP = lsed::nap(pr_auc, prevalence))
+
+nap_summary <- function(d) d |>
+  group_by(it, resolution) |>
+  summarise(med = median(nAP), lo = min(nAP), hi = max(nAP), k = n(), .groups = 'drop')
+ho_s <- nap_summary(ho)
+gt_s <- nap_summary(gt)
+
+nap_table <- function(s, its) s |>
+  mutate(cell = sprintf('%.2f [%.2f--%.2f]', med, lo, hi)) |>
+  select(it, resolution, cell) |>
+  complete(it = its, resolution = names(res_lab), fill = list(cell = '--')) |>
+  mutate(it = factor(it_lab[it], levels = it_lab[its]),
+         resolution = factor(res_lab[resolution], levels = res_lab)) |>
+  pivot_wider(names_from = it, values_from = cell) |>
+  arrange(resolution) |>
+  rename(Resolution = resolution)
+
+# inline helpers
+nap_at <- function(s, i, r) sprintf('%.2f', s$med[s$it == i & s$resolution == r])
+nap_rng <- function(s, i) sprintf('%.2f--%.2f', min(s$med[s$it == i]), max(s$med[s$it == i]))
+gt_n <- range(gt$n)
+gt_prev <- range(gt$prevalence)
+```
+
+```{r tab-habitat-holdout}
+knitr::kable(nap_table(ho_s, names(it_lab)), format = 'latex', booktabs = TRUE, align = 'lcccc',
+             caption = 'Hold-out nAP of the suitable-habitat models, by resolution and iteration: median [range] across replicate models. nAP is computed with the hold-out prevalence implied by the presence:absence ratio. Iterations 0 and 1 used a 1:1 ratio (3--13 replicates); iteration 1a used the ratio selected for each resolution (1:18, 1:4, and 1:18 at 1/3, 1, and 3 arc-second; 10 replicates). All use a random 80/20 split. Iteration 2 has not yet been fit.')
+```
+
+```{r tab-habitat-gt}
+knitr::kable(nap_table(gt_s, c('i0', 'i1', 'i1a')), format = 'latex', booktabs = TRUE, align = 'lccc',
+             caption = sprintf('nAP of the suitable-habitat models against the 2026 ground-truth data, inside the AOA and within 270 m of a known population (domain 1): median [range] across the replicate models in Table \\ref{tab:tab-habitat-holdout}. nAP is computed with the observed prevalence (%.2f--%.2f; %d--%d points, depending on each model\'s AOA).', gt_prev[1], gt_prev[2], gt_n[1], gt_n[2]))
+```
+
+On their own hold-out data, the models scored progressively lower at each iteration: median nAP was `r nap_rng(ho_s, 'i0')` for iteration 0, `r nap_rng(ho_s, 'i1')` for iteration 1, and `r nap_rng(ho_s, 'i1a')` for iteration 1a (Table \@ref(tab:tab-habitat-holdout)).
+Against the 2026 ground-truth data the order reversed (Table \@ref(tab:tab-habitat-gt)).
+Iteration 0, fit to public records alone, had median nAPs of `r nap_rng(gt_s, 'i0')`; adding the 2024 survey raised these to `r nap_rng(gt_s, 'i1')` in iteration 1, and refining the methods raised them again to `r nap_rng(gt_s, 'i1a')` in iteration 1a.
+Ground-truth nAP was well below hold-out nAP in every iteration and at every resolution, so hold-out scores overstated performance in the field, most of all for the models fit to public records alone.
+
+The 1/3 arc-second models scored highest against the ground-truth data in iterations 1 (`r nap_at(gt_s, 'i1', '1-3arc')`) and 1a (`r nap_at(gt_s, 'i1a', '1-3arc')`).
+The largest gain from iteration 1 to 1a was at 3 arc-second (`r nap_at(gt_s, 'i1', '3arc')` to `r nap_at(gt_s, 'i1a', '3arc')`), whose iteration 1 replicates also varied the most (`r sprintf('%.2f--%.2f', gt_s$lo[gt_s$it == 'i1' & gt_s$resolution == '3arc'], gt_s$hi[gt_s$it == 'i1' & gt_s$resolution == '3arc'])`).
+
+<!-- TODO (3.1) ITERATION 0a (see TODO at 2.3.1): once fit, add a spatial-mapping table: rows = resolution, columns = Iteration 0a | Iteration 1a | Iteration 2, hold-out and ground-truth nAP (iteration 2 hold-out only).
+     This becomes the controlled comparison; Tables 1-2 (random split, iterations 0 / 1 / 1a) stay as the record of what each iteration produced at the time.
+     Ground truth for 0a and 1a is out-of-sample; for iteration 2 it is not (2026 data are in training). -->
+<!-- TODO (3.1):
+     1) Iteration 2 hold-out column once fit (spatial mapping, 5 replicates - NOTE: not a random split, so the column is not strictly comparable; say so in the caption or footnote).
+     2) Domains 2 and 3 ground-truth tables -> appendix.
+     3) Old text noted 3 arc-second ground-truth scores may be inflated where a presence and an absence fell in one cell (scored as presence). Check whether the domain-level scoring still collapses points per cell; if so, keep a sentence.
+     4) Final suitability map (src L922-926). -->
+
+<!-- Table: hold-out nAP, rows = resolution, columns = iter0 | iter1 | iter1a | iter2. Selected model [min-max over replicates].
+     Table: ground-truth nAP (2026 points), rows = resolution, columns = iter0 | iter1 | iter1a. Domain 1 in main text; domains 2-3 to appendix.
+     Captions: hold-out nAP uses nAP(pr_auc, PAratio), ground truth uses observed field prevalence.
+     src: 3.1 L344-412, 3.2 L414-472, calibration/domain parts of 3.6 L652-770. Final suitability map: src L922-926. -->
+
+### 3.2 | Occupancy
+
+<!-- src 3.3 L474-544. -->
+
+### 3.3 | Density
+
+<!-- Two tables (low, high phase). Rows = full model suite grouped by tier; columns = Hold-out: iter1 | iter1a | iter2 || Ground truth: iter1 | iter1a. MAE over all plots, inside AOA, n in each cell. iter1a/iter2 = Platt surface.
+     Observed-count context table, all plots + share of zeros: src L593-625 (switch off the occupied-only filter).
+     src: 3.4 L546-646, 3.6.4 L878-918. Final density map: src L928-931. Antero extrapolation -> one sentence or appendix. -->
+
+### 3.4 | Model Consistency
+
+#### 3.4.1 | Spatial Cross-Validation Designs
+
+#### 3.4.2 | Sources of Hold-out Variance
+
+<!-- src 3.6.1 L827-834 + variance chunk L770-825 (restrict to 1 arc). -->
+
+#### 3.4.3 | Hold-out to Ground-Truth Transfer
+
+<!-- src 3.6.2 L836-873 (fix stale results_classicsplit filter; 1 arc). -->
+
+# 4 | Discussion
+
+<!-- src L944-993. Finding on resolution x CV design now needs its support from 3.1, since 3.4 is 1 arc only. -->
+
+### 4.1 | Hold-out metrics were a poor guide to field performance
+
+### 4.2 | Where the models help
+
+### 4.3 | Resolution and cross-validation design
+
+# 5 | Conclusions
+
+<!-- src L995-1002; drop the census-size claim (L999). -->
+
+
+# 6 | Author Contributions
+
+R.C.B.: Conceptualization, Data curation, Formal analysis, Investigation, Methodology, Software, Visualization, Writing.
+S.T. and J.B.F.: Writing.
+All authors read, revised and approved the final manuscript.
+
+### Acknowledgments
+
+Hannah Lovell, and Phoebe Roberts, are thanked for assistance with field work in 2026.
+Julia R. Benkendorf is thanked for editorial services.
+Rick Williams, Rosemary Smith, and John Powers, are thanked for uploading many iNaturalist observations that were used in modelling. 
+Scott F. Smith, Matt Langemeier, and Robert Lagier, are thanked for iNaturalist observations that greatly extended the niche of *E. coloradense*.
+Savanna Smith is thanked for verifying the placement of an undocumented population in the Gothic area.
+Claude from Anthropic is acknowledged for writing code for iter1a and onwards experiments. 
+
+### Funding
+
+The authors have no funding to report.
+
+### Conflicts of Interest
+
+The authors declare no conflicts of interest.
+
+### Data Availability Statement
+
+All analysis code, and occurrence data are available on GitHub at [REPO URL]. While the individual fitted models, 3arc resolution predictors, and raster surface predictions, are archived on Zenodo [DOI].
+
+### Appendix
+
+1) More informative predictors, or large sample sizes? How does accuracy change in light of occurrence number
+2) High leverage observations influencing uncertainty in ENM predictions.
+3) Spatial cross-validation strategies: leave-multiple-populations-out (LMPO) and spatial mapping.
+4) Edge transects: very short account of how they came about (planned population-boundary objective, later dropped) and how they were placed. Source: old SDManuscript.Rmd L297-302.
+
+\singlespace
+
+### References

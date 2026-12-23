@@ -163,6 +163,22 @@ subset_pts <- function(x, res, root, mode){
     # if there are multiple points per cell, 1st) discard the absences (if applicable)
     # 2) randomly sample out one of the presences.  
     
+    # BUG (flagged 2026-12-22, NOT fixed - the iter0/iter1 files were built with this code):
+    # 1) `length(unique(x$Type)==2)` (L186, L193) has the parenthesis misplaced; it is the
+    #    length of a logical vector, so always >= 1 i.e. TRUE. Every multi-record cell is
+    #    filtered to Type == 'Current', even when it holds no current record.
+    #    Intended: `length(unique(x$Type)) == 2`.
+    # 2) Mixed cell = historic presence + 2024 absence (a revisit where the plant was not
+    #    found): filtered to Current (the absence), then to presences (L197) -> 0 rows.
+    #    Historic-only multi-record cells also go to 0 rows at step 1.
+    # 3) On 0 rows, `x[sample(1:nrow(x), 1),]` is `sample(1:0, 1)`: index 0 (cell vanishes)
+    #    or index 1 (an all-NA row), each with p = 0.5. No seed is set, so the count of NA
+    #    rows changes between runs.
+    # Effect on 3m-presence-iter1.gpkg: 16 revisit cells lost BOTH the historic presence and
+    # the 2024 absence; 9 left NA rows, 7 vanished. At 10 m, iter0 lost the multi-record
+    # cells (110 -> 106 records + 1 NA row). Even when fixed, the mixed branch keeps a
+    # presence over a current absence, which contradicts "a 2024 record always overwrites a
+    # historic record" (EvaluateGroundTruth2024.Rmd L71); decide which rule is intended.
     select_rec <- function(x){
       if(nrow(x)>1){
         if(all(x$Presenc==0) | all(x$Presenc==1) == TRUE){
